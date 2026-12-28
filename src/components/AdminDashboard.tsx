@@ -1,0 +1,1151 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis
+} from 'recharts';
+import {
+  Database,
+  Download,
+  RefreshCw,
+  Save,
+  ShieldCheck
+} from 'lucide-react';
+import {
+  AuditLogRecord,
+  BottleInventory,
+  BottleLedger,
+  BottleReturn,
+  BusinessSettings,
+  CodCollection,
+  CustomerRecord,
+  CustomerWallet,
+  LangCode,
+  OrderRecord,
+  PackagingInventoryRecord,
+  PricingHistoryRecord,
+  CategoryRecord,
+  CouponRecord,
+  Product,
+  RefundRecord,
+  ServiceablePincode,
+  StaffRoleRecord,
+  SubscriptionDeliveryTask,
+  SubscriptionRecord
+} from '../lib/types';
+import { formatINR, formatPackaging, formatStatus, tr, TRANSLATIONS } from '../lib/i18n';
+import { downloadSafeCsv } from '../lib/exportCsv';
+import {
+  AdminCatalogPanel,
+  AdminCustomersPanel,
+  AdminSchedulerAndStaffPanel,
+  AdminServiceabilityPanel
+} from './AdminExtras';
+
+type AdminTab =
+  | 'overview'
+  | 'customers'
+  | 'catalog'
+  | 'pricing'
+  | 'packaging'
+  | 'bottles'
+  | 'scheduler'
+  | 'serviceability'
+  | 'payments'
+  | 'settings'
+  | 'audit';
+
+interface Props {
+  lang: LangCode;
+  isAdmin: boolean;
+  user: { uid: string; email: string | null; displayName: string | null } | null;
+  products: Product[];
+  settings: BusinessSettings;
+  orders: OrderRecord[];
+  subscriptions: SubscriptionRecord[];
+  bottleReturns: BottleReturn[];
+  bottleLedgers: BottleLedger[];
+  bottleInventory: BottleInventory | null;
+  packagingInventory: PackagingInventoryRecord[];
+  codCollections: CodCollection[];
+  pricingHistory: PricingHistoryRecord[];
+  refunds: RefundRecord[];
+  auditLogs: AuditLogRecord[];
+  wallets: CustomerWallet[];
+  categories: CategoryRecord[];
+  pincodes: ServiceablePincode[];
+  coupons: CouponRecord[];
+  dailyTasks: SubscriptionDeliveryTask[];
+  staffRoles: StaffRoleRecord[];
+  customers: CustomerRecord[];
+  onSignIn: () => Promise<void>;
+  onSeedCatalog: () => Promise<void>;
+  onRefresh: () => Promise<void>;
+  onUpdatePricing: (params: {
+    product: Product;
+    newOneTimePrice: number;
+    newSubscriptionPrice: number;
+    subscriptionEnabled: boolean;
+    effectiveDate: string;
+    reason: string;
+  }) => Promise<void>;
+  onSaveSettings: (settings: BusinessSettings) => Promise<void>;
+  onApproveReturn: (params: {
+    returnId: string;
+    acceptedQty: number;
+    damagedQty: number;
+    damageChargePerBottle: number;
+    depositPerBottle: number;
+    remarks: string;
+  }) => Promise<number>;
+  onMarkSanitized: (qty: number) => Promise<void>;
+  onReconcileCod: (codId: string) => Promise<void>;
+  onSaveProduct: (p: Product) => Promise<void>;
+  onDeleteProduct: (id: string) => Promise<void>;
+  onSaveCategory: (c: CategoryRecord) => Promise<void>;
+  onDeleteCategory: (id: string) => Promise<void>;
+  onSavePincode: (pin: ServiceablePincode) => Promise<void>;
+  onDeletePincode: (id: string) => Promise<void>;
+  onSaveCoupon: (c: CouponRecord) => Promise<void>;
+  onDeleteCoupon: (id: string) => Promise<void>;
+  onGenerateTasks: (dateIso: string) => Promise<number>;
+  onSaveStaff: (staff: StaffRoleRecord) => Promise<void>;
+  onSaveCustomer: (customer: CustomerRecord) => Promise<void>;
+  onBulkImportCustomers: (rows: Omit<CustomerRecord, 'id' | 'createdAt' | 'updatedAt' | 'source' | 'state'>[]) => Promise<number>;
+  onDeleteCustomer: (id: string) => Promise<void>;
+}
+
+export const AdminDashboard: React.FC<Props> = ({
+  lang,
+  isAdmin,
+  user,
+  products,
+  settings,
+  orders,
+  subscriptions,
+  bottleReturns,
+  bottleLedgers,
+  bottleInventory,
+  packagingInventory,
+  codCollections,
+  pricingHistory,
+  refunds,
+  auditLogs,
+  wallets,
+  categories,
+  pincodes,
+  coupons,
+  dailyTasks,
+  staffRoles,
+  customers,
+  onSignIn,
+  onSeedCatalog,
+  onRefresh,
+  onUpdatePricing,
+  onSaveSettings,
+  onApproveReturn,
+  onMarkSanitized,
+  onReconcileCod,
+  onSaveProduct,
+  onDeleteProduct,
+  onSaveCategory,
+  onDeleteCategory,
+  onSavePincode,
+  onDeletePincode,
+  onSaveCoupon,
+  onDeleteCoupon,
+  onGenerateTasks,
+  onSaveStaff,
+  onSaveCustomer,
+  onBulkImportCustomers,
+  onDeleteCustomer
+}) => {
+  const t = TRANSLATIONS[lang];
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [toast, setToast] = useState('');
+  const [editingSettings, setEditingSettings] = useState<BusinessSettings>(settings);
+  useEffect(() => {
+    setEditingSettings(settings);
+  }, [settings]);
+  const [priceDrafts, setPriceDrafts] = useState<
+    Record<string, { oneTime: number; sub: number; enabled: boolean; date: string; reason: string }>
+  >({});
+  const [inspectionDrafts, setInspectionDrafts] = useState<
+    Record<string, { accepted: number; damaged: number; remarks: string }>
+  >({});
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((c) => (c === msg ? '' : c)), 3500);
+  };
+
+  // Distinct Revenue vs Refundable Deposit Liability Metrics
+  const metrics = useMemo(() => {
+    const oneTimeSales = orders
+      .filter((o) => o.purchaseType === 'ONE_TIME' && o.paymentStatus !== 'CANCELLED' && o.paymentStatus !== 'FAILED')
+      .reduce((acc, o) => acc + (o.productSubtotal - o.discount), 0);
+
+    const subRevenue = subscriptions
+      .filter((s) => s.status === 'ACTIVE')
+      .reduce((acc, s) => acc + s.cycleAmount, 0);
+
+    const onlineCollections = orders
+      .filter((o) => o.paymentMethod !== 'COD' && o.paymentStatus === 'PAID')
+      .reduce((acc, o) => acc + o.finalPayable, 0);
+
+    const codCollected = codCollections
+      .filter((c) => c.status === 'COD_COLLECTED' || c.status === 'RECONCILED')
+      .reduce((acc, c) => acc + c.amountCollected, 0);
+
+    const outstandingPayments = orders
+      .filter((o) => o.paymentStatus === 'COD_DUE' || o.paymentStatus === 'PENDING')
+      .reduce((acc, o) => acc + o.finalPayable, 0);
+
+    const depositsCollected = bottleLedgers.reduce((acc, l) => acc + l.depositCollected, 0)
+      || orders.reduce((acc, o) => acc + o.bottleDeposits, 0);
+
+    const depositsCredited = bottleLedgers.reduce((acc, l) => acc + l.depositCredited, 0);
+    const walletLiability = wallets.reduce((acc, w) => acc + w.balance, 0);
+    const bottlesOutstanding = bottleLedgers.reduce((acc, l) => acc + l.qtyOutstanding, 0) || (bottleInventory?.issued ?? 0);
+    const bottlesReturned = bottleLedgers.reduce((acc, l) => acc + l.qtyReturned, 0) || (bottleInventory?.returned ?? 0);
+
+    const dailyMilkDemandLitres = subscriptions
+      .filter((s) => s.status === 'ACTIVE')
+      .reduce((acc, s) => acc + s.quantityPerDelivery, 0);
+
+    return {
+      oneTimeSales,
+      subRevenue,
+      onlineCollections,
+      codCollected,
+      outstandingPayments,
+      depositsCollected,
+      depositsCredited,
+      walletLiability,
+      bottlesOutstanding,
+      bottlesReturned,
+      dailyMilkDemandLitres
+    };
+  }, [orders, subscriptions, codCollections, bottleLedgers, bottleInventory, wallets]);
+
+  const chartData = [
+    { name: t.oneTime, amount: metrics.oneTimeSales },
+    { name: t.subscription, amount: metrics.subRevenue },
+    { name: tr(lang, 'रोख जमा', 'नकद संग्रह', 'COD Collected'), amount: metrics.codCollected },
+    { name: tr(lang, 'अनामत दायित्व', 'जमा दायित्व', 'Deposit Liability'), amount: Math.max(0, metrics.depositsCollected - metrics.depositsCredited) },
+    { name: tr(lang, 'वॉलेट दायित्व', 'वॉलेट दायित्व', 'Wallet Liability'), amount: metrics.walletLiability }
+  ];
+
+  if (!user) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+        <h1 className="font-display text-3xl font-semibold text-[#161B18] mb-3">{tr(lang, 'अॅडमिन डॅशबोर्ड', 'एडमिन डैशबोर्ड', 'Admin Dashboard')}</h1>
+        <p className="text-sm text-[#4A544E] mb-6">{t.signInRequired}</p>
+        <button onClick={onSignIn} className="px-6 py-3 bg-[#1D352B] text-white text-sm font-medium rounded-lg cursor-pointer">
+          {t.signIn}
+        </button>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+        <ShieldCheck className="w-8 h-8 text-[#92400E] mx-auto mb-3" />
+        <h1 className="font-display text-2xl font-semibold text-[#161B18] mb-2">{tr(lang, 'अॅडमिन परवानगी आवश्यक', 'एडमिन अनुमति आवश्यक', 'Admin Access Required')}</h1>
+        <p className="text-sm text-[#4A544E]">
+          {lang === 'mr' ? (
+            <>तुम्ही <span className="font-mono">{user.email}</span> म्हणून लॉगिन आहात. किंमती, बाटली अनामत, परतावा आणि COD सेटिंग्ज बदलण्यासाठी केवळ अधिकृत गोवर्धन गोशाळा अॅडमिनला परवानगी आहे.</>
+          ) : lang === 'hi' ? (
+            <>आप <span className="font-mono">{user.email}</span> के रूप में साइन इन हैं। कीमत, बोतल जमा, रिफंड व COD सेटिंग्स बदलने की अनुमति केवल अधिकृत एडमिन को है।</>
+          ) : (
+            <>Signed in as <span className="font-mono">{user.email}</span>. Only authorized Govardhan Goshala administrators can edit pricing, bottle deposits, refunds, and COD settings.</>
+          )}
+        </p>
+      </div>
+    );
+  }
+
+  const tabs: { id: AdminTab; label: string }[] = [
+    { id: 'overview', label: tr(lang, 'अहवाल आणि आढावा', 'रिपोर्ट और सारांश', 'Reports & Overview') },
+    { id: 'customers', label: tr(lang, 'ग्राहक यादी (नियमित / रँडम)', 'ग्राहक सूची (नियमित / रैंडम)', 'Customers (Regular / Random)') },
+    { id: 'catalog', label: tr(lang, 'उत्पादने व कॅटेगरीज', 'उत्पाद व श्रेणियाँ', 'Products & Categories') },
+    { id: 'pricing', label: tr(lang, 'दुहेरी किंमत प्रणाली', 'दोहरी कीमत प्रणाली', 'Dual Pricing') },
+    { id: 'packaging', label: tr(lang, 'पॅकिंग साठा', 'पैकिंग स्टॉक', 'Packaging Inventory') },
+    { id: 'bottles', label: tr(lang, 'बाटली परतावा व लेजर', 'बोतल वापसी व लेजर', 'Bottle Returns & Ledger') },
+    { id: 'scheduler', label: tr(lang, 'दैनंदिन वेळापत्रक व स्टाफ', 'दैनिक शेड्यूल व स्टाफ', 'Daily Scheduler & Staff') },
+    { id: 'serviceability', label: tr(lang, 'पिनकोड व कूपन्स', 'पिनकोड व कूपन', 'PIN Codes & Coupons') },
+    { id: 'payments', label: tr(lang, 'पेमेंट्स आणि COD', 'भुगतान व COD', 'Payments & COD') },
+    { id: 'settings', label: tr(lang, 'ब्रँड आणि धोरणे', 'ब्रांड और नीतियां', 'Brand & Policy Settings') },
+    { id: 'audit', label: tr(lang, 'ऑडिट नोंदी', 'ऑडिट लॉग', 'Audit Logs') }
+  ];
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col lg:flex-row gap-8">
+      {/* Sidebar Navigation */}
+      <aside className="lg:w-60 shrink-0 space-y-1">
+        <p className="text-xs font-medium text-[#6A746E] px-3 mb-2">{tr(lang, 'गोवर्धन कामकाज', 'गोवर्धन संचालन', 'Govardhan Operations')}</p>
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => setTab(item.id)}
+            className={`w-full text-left px-3 py-2.5 text-sm rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              tab === item.id
+                ? 'bg-[#1D352B] text-white font-medium'
+                : 'text-[#4A544E] hover:bg-[#EFECE6] hover:text-[#161B18]'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+
+        <div className="pt-6 mt-6 border-t border-[#E2DED5] space-y-2">
+          <button
+            onClick={async () => {
+              await onSeedCatalog();
+              flash(tr(lang, 'डेअरी कॅटलॉग, पॅकिंग व साठा नोंदी Firestore मध्ये लोड झाल्या.', 'डेयरी कैटलॉग, पैकिंग व स्टॉक Firestore में लोड हो गए।', 'Dairy catalog, packaging & inventory defaults synced to Firestore.'));
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-[#D8D3C8] rounded-lg bg-white hover:bg-[#F3F1EC] cursor-pointer"
+          >
+            <Database className="w-3.5 h-3.5" /> {t.seedCatalog}
+          </button>
+          <button
+            onClick={async () => {
+              await onRefresh();
+              flash(tr(lang, 'डॅशबोर्ड माहिती ताजी केली.', 'डैशबोर्ड डेटा रिफ्रेश किया गया।', 'Dashboard refreshed from Firestore.'));
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#4A544E] hover:bg-[#EFECE6] rounded-lg cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> {tr(lang, 'माहिती रिफ्रेश करा', 'डेटा रिफ्रेश करें', 'Refresh Data')}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 min-w-0 space-y-6">
+        {toast && (
+          <div className="p-3 bg-[#ECFDF5] border border-[#A7F3D0] text-[#166534] text-xs rounded-lg">
+            {toast}
+          </div>
+        )}
+
+        {/* TAB 1: Overview & Reports */}
+        {tab === 'overview' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="font-display text-2xl font-semibold text-[#161B18]">{tr(lang, 'अहवाल आणि उत्पन्न विभागणी', 'रिपोर्ट और राजस्व विभाजन', 'Reports & Revenue Separation')}</h1>
+                <p className="text-xs text-[#6A746E] mt-1">
+                  {tr(lang, 'उत्पादनाचे उत्पन्न हे काचेच्या बाटलीची परतावा योग्य अनामत व ग्राहक वॉलेट दायित्वापेक्षा पूर्णपणे वेगळे मोजले जाते.', 'उत्पाद राजस्व को कांच की बोतल जमा व ग्राहक वॉलेट दायित्व से अलग रखा जाता है।', 'Product revenue is strictly separated from refundable glass bottle deposits and customer wallet liabilities.')}
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  downloadSafeCsv(
+                    'govardhan-sales-report',
+                    ['Order Number', 'Customer', 'Type', 'Payment Method', 'Payment Status', 'Product Revenue', 'Bottle Deposit (Liability)', 'Final Payable'],
+                    orders.map((o) => [
+                      o.orderNumber,
+                      o.customerName,
+                      o.purchaseType,
+                      o.paymentMethod,
+                      o.paymentStatus,
+                      o.productSubtotal - o.discount,
+                      o.bottleDeposits,
+                      o.finalPayable
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-white border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> {t.exportCsv}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'एकदा खरेदी विक्री (उत्पन्न)', 'एकमुश्त बिक्री (राजस्व)', 'One Time Sales (Revenue)')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums mt-1">{formatINR(metrics.oneTimeSales)}</p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'सक्रिय सबस्क्रिप्शन उलाढाल', 'सक्रिय सब्सक्रिप्शन चक्र', 'Active Subscription Cycle')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums mt-1">{formatINR(metrics.subRevenue)}</p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'ऑनलाइन + रोख जमा', 'ऑनलाइन + नकद संग्रह', 'Online + COD Collected')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#166534] mt-1">
+                  {formatINR(metrics.onlineCollections + metrics.codCollected)}
+                </p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'येणे बाकी पेमेंट्स', 'लंबित भुगतान', 'Outstanding Payments')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#92400E] mt-1">
+                  {formatINR(metrics.outstandingPayments)}
+                </p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'गोळा केलेली बाटली अनामत', 'संग्रहित बोतल जमा', 'Bottle Deposits Collected')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#92400E] mt-1">
+                  {formatINR(metrics.depositsCollected)}
+                </p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'परत केलेली बाटली अनामत', 'क्रेडिट बोतल जमा', 'Bottle Deposits Credited')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#166534] mt-1">
+                  {formatINR(metrics.depositsCredited)}
+                </p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'ग्राहकाकडील / परत बाटल्या', 'जारी / वापस बोतलें', 'Bottles Out / Returned')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums mt-1">
+                  {metrics.bottlesOutstanding} / {metrics.bottlesReturned}
+                </p>
+              </div>
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-4">
+                <p className="text-xs text-[#6A746E]">{tr(lang, 'दैनंदिन दुधाची मागणी', 'दैनिक दूध मांग', 'Daily Milk Demand')}</p>
+                <p className="font-mono text-xl font-semibold tabular-nums text-[#1D352B] mt-1">
+                  {metrics.dailyMilkDemandLitres} {tr(lang, 'लि.', 'ली.', 'L')}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E2DED5] rounded-xl p-6">
+              <h2 className="text-sm font-semibold text-[#161B18] mb-4">{tr(lang, 'विक्री उत्पन्न आणि अनामत / वॉलेट दायित्वे (INR)', 'बिक्री राजस्व बनाम जमा व वॉलेट दायित्व (INR)', 'Sales Revenue vs Refundable Deposit & Wallet Liabilities (INR)')}</h2>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#EFECE6" />
+                    <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#4A544E' }} />
+                    <YAxis tick={{ fontSize: 12, fill: '#4A544E' }} />
+                    <Tooltip formatter={(val) => formatINR(Number(val))} />
+                    <Bar dataKey="amount" fill="#1D352B" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: Dual Pricing Management */}
+        {tab === 'pricing' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="font-display text-2xl font-semibold text-[#161B18]">{tr(lang, 'दुहेरी किंमत व्यवस्थापन', 'दोहरी कीमत प्रबंधन', 'Dual Pricing Management')}</h1>
+                <p className="text-xs text-[#6A746E] mt-1">
+                  {tr(lang, 'नवीन किंमती दिलेल्या तारखेपासून लागू होतील आणि आधीच्या निश्चित ऑर्डरच्या किंमती बदलणार नाहीत.', 'कीमत परिवर्तन प्रभावी तिथि से लागू होंगे और पुराने कन्फर्म ऑर्डर नहीं बदलेंगे।', 'Price revisions apply from their effective date and never alter previously confirmed order snapshots.')}
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  downloadSafeCsv(
+                    'govardhan-pricing',
+                    ['SKU', 'Product', 'Variant', 'One Time Price', 'Subscription Price', 'Sub Enabled', 'Effective Date'],
+                    products.map((p) => [
+                      p.sku,
+                      p.nameEn,
+                      p.variantLabel,
+                      p.oneTimePrice,
+                      p.subscriptionPrice,
+                      p.subscriptionEnabled,
+                      p.effectiveDate
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-white border border-[#D8D3C8] rounded-lg hover:bg-[#F3F1EC] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> {tr(lang, 'किंमत CSV डाउनलोड', 'कीमत CSV डाउनलोड', 'Export Pricing CSV')}
+              </button>
+            </div>
+
+            <div className="overflow-x-auto bg-white border border-[#E2DED5] rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F8F6] text-[#4A544E] border-b border-[#E2DED5]">
+                  <tr>
+                    <th className="py-3 px-4 font-medium">{tr(lang, 'उत्पादन', 'उत्पाद', 'Product')}</th>
+                    <th className="py-3 px-4 font-medium">{tr(lang, 'एकदा खरेदी (₹)', 'एकमुश्त (₹)', 'One Time (₹)')}</th>
+                    <th className="py-3 px-4 font-medium">{tr(lang, 'सबस्क्रिप्शन (₹)', 'सब्सक्रिप्शन (₹)', 'Subscription (₹)')}</th>
+                    <th className="py-3 px-4 font-medium">{tr(lang, 'सुरू', 'सक्रिय', 'Sub Active')}</th>
+                    <th className="py-3 px-4 font-medium">{tr(lang, 'लागू तारीख', 'प्रभावी तिथि', 'Effective Date')}</th>
+                    <th className="py-3 px-4 font-medium">{tr(lang, 'कारण', 'कारण', 'Reason')}</th>
+                    <th className="py-3 px-4 font-medium text-right">{tr(lang, 'जतन', 'सहेजें', 'Save')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE6]">
+                  {products.map((p) => {
+                    const d = priceDrafts[p.id] || {
+                      oneTime: p.oneTimePrice,
+                      sub: p.subscriptionPrice,
+                      enabled: p.subscriptionEnabled,
+                      date: p.effectiveDate,
+                      reason: ''
+                    };
+                    return (
+                      <tr key={p.id}>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-[#161B18]">{p.nameEn}</div>
+                          <div className="text-[11px] text-[#6A746E] font-mono">{p.variantLabel}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="number"
+                            value={d.oneTime}
+                            onChange={(e) =>
+                              setPriceDrafts((prev) => ({ ...prev, [p.id]: { ...d, oneTime: Number(e.target.value) } }))
+                            }
+                            className="w-20 px-2 py-1 border border-[#D8D3C8] rounded font-mono"
+                          />
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="number"
+                            value={d.sub}
+                            onChange={(e) =>
+                              setPriceDrafts((prev) => ({ ...prev, [p.id]: { ...d, sub: Number(e.target.value) } }))
+                            }
+                            className="w-20 px-2 py-1 border border-[#D8D3C8] rounded font-mono"
+                          />
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="checkbox"
+                            checked={d.enabled}
+                            onChange={(e) =>
+                              setPriceDrafts((prev) => ({ ...prev, [p.id]: { ...d, enabled: e.target.checked } }))
+                            }
+                            className="accent-[#1D352B]"
+                          />
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="date"
+                            value={d.date}
+                            onChange={(e) =>
+                              setPriceDrafts((prev) => ({ ...prev, [p.id]: { ...d, date: e.target.value } }))
+                            }
+                            className="px-2 py-1 border border-[#D8D3C8] rounded font-mono"
+                          />
+                        </td>
+                        <td className="py-3 px-4">
+                          <input
+                            type="text"
+                            value={d.reason}
+                            onChange={(e) =>
+                              setPriceDrafts((prev) => ({ ...prev, [p.id]: { ...d, reason: e.target.value } }))
+                            }
+                            placeholder={tr(lang, 'हंगामी चारा दर बदल', 'मौसमी चारा दर बदलाव', 'Seasonal feed revision')}
+                            className="w-36 px-2 py-1 border border-[#D8D3C8] rounded"
+                          />
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            onClick={async () => {
+                              await onUpdatePricing({
+                                product: p,
+                                newOneTimePrice: d.oneTime,
+                                newSubscriptionPrice: d.sub,
+                                subscriptionEnabled: d.enabled,
+                                effectiveDate: d.date,
+                                reason: d.reason
+                              });
+                              flash(t.priceSaved);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#1D352B] text-white rounded text-xs cursor-pointer"
+                          >
+                            <Save className="w-3 h-3" /> {tr(lang, 'जतन करा', 'सहेजें', 'Save')}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="bg-white border border-[#E2DED5] rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#E2DED5] text-sm font-semibold">
+                {tr(lang, `किंमत बदलाचा इतिहास (${pricingHistory.length})`, `कीमत बदलाव इतिहास (${pricingHistory.length})`, `Price Change History (${pricingHistory.length})`)}
+              </div>
+              {pricingHistory.length === 0 ? (
+                <p className="p-5 text-xs text-[#6A746E]">{tr(lang, 'अद्याप कोणताही किंमत बदल नोंदवलेला नाही.', 'अभी तक कोई कीमत बदलाव दर्ज नहीं हुआ।', 'No price revisions recorded yet.')}</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F8F8F6] text-[#4A544E] border-b border-[#E2DED5]">
+                    <tr>
+                      <th className="py-2.5 px-4">{tr(lang, 'उत्पादन', 'उत्पाद', 'Product')}</th>
+                      <th className="py-2.5 px-4">{t.oneTime}</th>
+                      <th className="py-2.5 px-4">{t.subscription}</th>
+                      <th className="py-2.5 px-4">{tr(lang, 'लागू तारीख', 'प्रभावी', 'Effective')}</th>
+                      <th className="py-2.5 px-4">{tr(lang, 'कारण', 'कारण', 'Reason')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFECE6]">
+                    {pricingHistory.map((h) => (
+                      <tr key={h.id}>
+                        <td className="py-2.5 px-4 font-medium">{h.productName}</td>
+                        <td className="py-2.5 px-4 font-mono">₹{h.oldOneTimePrice} → ₹{h.newOneTimePrice}</td>
+                        <td className="py-2.5 px-4 font-mono">₹{h.oldSubscriptionPrice} → ₹{h.newSubscriptionPrice}</td>
+                        <td className="py-2.5 px-4 font-mono">{h.effectiveDate}</td>
+                        <td className="py-2.5 px-4 text-[#4A544E]">{h.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: Packaging & Bottle Pool */}
+        {tab === 'packaging' && (
+          <div className="space-y-6">
+            <h1 className="font-display text-2xl font-semibold text-[#161B18]">{tr(lang, 'पॅकिंग व काचेच्या बाटल्यांचा साठा', 'पैकिंग व बोतल स्टॉक', 'Packaging & Reusable Bottle Inventory')}</h1>
+
+            {bottleInventory && (
+              <div className="bg-white border border-[#E2DED5] rounded-xl p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#161B18]">{tr(lang, `काचेची बाटली साठा स्थिती (${bottleInventory.sku})`, `कांच बोतल स्थिति (${bottleInventory.sku})`, `Glass Bottle Lifecycle Pool (${bottleInventory.sku})`)}</h2>
+                    <p className="text-xs text-[#6A746E]">{tr(lang, 'पुन्हा वापरण्यापूर्वी प्रत्येक बाटलीच्या स्थितीची अचूक नोंद.', 'पुनः उपयोग से पहले प्रत्येक बोतल की स्थिति।', 'Tracked across every bottle state prior to reuse.')}</p>
+                  </div>
+                  {bottleInventory.sanitizationPending > 0 && (
+                    <button
+                      onClick={async () => {
+                        await onMarkSanitized(bottleInventory.sanitizationPending);
+                        flash(tr(lang, `${bottleInventory.sanitizationPending} निर्जंतुक केलेल्या बाटल्या वापरासाठी तयार केल्या.`, `${bottleInventory.sanitizationPending} बोतलें उपयोग हेतु तैयार की गईं।`, `Moved ${bottleInventory.sanitizationPending} sanitized bottles to READY_FOR_REUSE.`));
+                      }}
+                      className="px-4 py-2 bg-[#1D352B] text-white text-xs font-medium rounded-lg cursor-pointer"
+                    >
+                      {tr(lang, `${bottleInventory.sanitizationPending} बाटल्या निर्जंतुक → वापरासाठी तयार करा`, `${bottleInventory.sanitizationPending} बोतलें सैनिटाइज़ → तैयार करें`, `Mark ${bottleInventory.sanitizationPending} Sanitized → Ready for Reuse`)}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-3 text-center">
+                  {[
+                    [tr(lang, 'उपलब्ध', 'उपलब्ध', 'Available'), bottleInventory.available],
+                    [tr(lang, 'वितरित', 'जारी', 'Issued'), bottleInventory.issued],
+                    [tr(lang, 'परत', 'वापस', 'Returned'), bottleInventory.returned],
+                    [tr(lang, 'तपासणी', 'जांच', 'Inspection'), bottleInventory.inspectionPending],
+                    [tr(lang, 'स्वीकृत', 'स्वीकृत', 'Accepted'), bottleInventory.accepted],
+                    [tr(lang, 'फुटल्या', 'क्षतिग्रस्त', 'Damaged'), bottleInventory.damaged],
+                    [tr(lang, 'गहाळ', 'गुम', 'Lost'), bottleInventory.lost],
+                    [tr(lang, 'स्वच्छता', 'सफाई', 'Sanitizing'), bottleInventory.sanitizationPending],
+                    [tr(lang, 'वापरास तयार', 'तैयार', 'Ready Reuse'), bottleInventory.readyForReuse]
+                  ].map(([label, val]) => (
+                    <div key={String(label)} className="p-3 bg-[#F8F8F6] rounded-lg border border-[#EFECE6]">
+                      <div className="font-mono text-lg font-semibold tabular-nums text-[#161B18]">{val}</div>
+                      <div className="text-[11px] text-[#6A746E] mt-0.5">{label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto bg-white border border-[#E2DED5] rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F8F6] text-[#4A544E] border-b border-[#E2DED5]">
+                  <tr>
+                    <th className="py-3 px-4">SKU</th>
+                    <th className="py-3 px-4">{tr(lang, 'पॅकिंग', 'पैकिंग', 'Packaging')}</th>
+                    <th className="py-3 px-4 text-right">{tr(lang, 'उपलब्ध', 'उपलब्ध', 'Available')}</th>
+                    <th className="py-3 px-4 text-right">{tr(lang, 'राखीव', 'आरक्षित', 'Reserved')}</th>
+                    <th className="py-3 px-4 text-right">{tr(lang, 'खराब', 'क्षतिग्रस्त', 'Damaged')}</th>
+                    <th className="py-3 px-4 text-right">{tr(lang, 'पुनर्मागणी पातळी', 'पुनर्ऑर्डर स्तर', 'Reorder Level')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE6]">
+                  {packagingInventory.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="py-3 px-4 font-mono">{inv.sku}</td>
+                      <td className="py-3 px-4 font-medium">{formatPackaging(inv.packagingId, lang)}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">{inv.availableQty}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">{inv.reservedQty}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-[#991B1B]">{inv.damagedQty}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">{inv.reorderLevel}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: Bottle Returns & Customer Ledger */}
+        {tab === 'bottles' && (
+          <div className="space-y-6">
+            <h1 className="font-display text-2xl font-semibold text-[#161B18]">{tr(lang, 'बाटली परतावा तपासणी आणि लेजर', 'बोतल वापसी जांच व लेजर', 'Bottle Return Verification & Ledger')}</h1>
+            <p className="text-xs text-[#6A746E]">
+              {tr(lang, 'अनामत रक्कम सुरक्षित व्यवहाराद्वारे जमा होते जेणेकरून दुहेरी परतावा कायमस्वरूपी टाळला जातो.', 'जमा क्रेडिट सुरक्षित ट्रांज़ैक्शन से होता है जिससे डुप्लिकेट रिफंड रोका जाता है।', 'Deposit credits are issued inside an atomic transaction that blocks duplicate refunds permanently.')}
+            </p>
+
+            <div className="space-y-3">
+              {bottleReturns.length === 0 ? (
+                <div className="bg-white border border-[#E2DED5] rounded-xl p-6 text-xs text-[#6A746E]">
+                  {tr(lang, 'अद्याप कोणतीही बाटली परत करण्याची विनंती नाही.', 'अभी कोई बोतल वापसी अनुरोध नहीं है।', 'No bottle return requests yet.')}
+                </div>
+              ) : (
+                bottleReturns.map((ret) => {
+                  const d = inspectionDrafts[ret.id] || {
+                    accepted: Math.max(0, (ret.collectedQty || ret.requestedQty) - (ret.damagedQty || 0)),
+                    damaged: ret.damagedQty || 0,
+                    remarks: tr(lang, 'चांगल्या स्थितीत काचेची बाटली तपासली', 'सही स्थिति में कांच की बोतल', 'Verified intact glass')
+                  };
+                  return (
+                    <div key={ret.id} className="bg-white border border-[#E2DED5] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
+                      <div className="space-y-1">
+                        <div className="font-semibold text-sm text-[#161B18]">
+                          {ret.customerName} · <span className="font-mono text-xs text-[#6A746E]">{ret.receiptNumber || ret.id}</span>
+                        </div>
+                        <p className="text-[#4A544E]">
+                          {tr(lang, 'मागणी', 'अनुरोध', 'Requested')}: {ret.requestedQty} · {tr(lang, 'गोळा', 'संग्रहित', 'Collected')}: {ret.collectedQty} · {tr(lang, 'स्थिती', 'स्थिति', 'Status')}: <strong>{formatStatus(ret.status, lang)}</strong>
+                        </p>
+                        {ret.refundProcessed && (
+                          <p className="text-[#166534] font-medium">
+                            {tr(
+                              lang,
+                              `${formatINR(ret.refundAmount)} जमा झाले (स्वीकृत: ${ret.acceptedQty}, फुटलेल्या: ${ret.damagedQty}) — दुहेरी परतावा बंद.`,
+                              `${formatINR(ret.refundAmount)} क्रेडिट किए गए (स्वीकृत: ${ret.acceptedQty}, खराब: ${ret.damagedQty}) — डुप्लिकेट रिफंड लॉक।`,
+                              `Credited ${formatINR(ret.refundAmount)} (Accepted: ${ret.acceptedQty}, Damaged: ${ret.damagedQty}) — Duplicate refund locked.`
+                            )}
+                          </p>
+                        )}
+                      </div>
+
+                      {!ret.refundProcessed && (
+                        <div className="flex flex-wrap items-end gap-2">
+                          <label>
+                            <span className="text-[#6A746E] block mb-1">{tr(lang, 'स्वीकृत', 'स्वीकृत', 'Accept')}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={d.accepted}
+                              onChange={(e) => setInspectionDrafts((p) => ({ ...p, [ret.id]: { ...d, accepted: Number(e.target.value) } }))}
+                              className="w-16 px-2 py-1.5 border border-[#D8D3C8] rounded font-mono"
+                            />
+                          </label>
+                          <label>
+                            <span className="text-[#6A746E] block mb-1">{tr(lang, 'फुटल्या', 'खराब', 'Damaged')}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={d.damaged}
+                              onChange={(e) => setInspectionDrafts((p) => ({ ...p, [ret.id]: { ...d, damaged: Number(e.target.value) } }))}
+                              className="w-16 px-2 py-1.5 border border-[#D8D3C8] rounded font-mono"
+                            />
+                          </label>
+                          <button
+                            onClick={async () => {
+                              const credit = await onApproveReturn({
+                                returnId: ret.id,
+                                acceptedQty: d.accepted,
+                                damagedQty: d.damaged,
+                                damageChargePerBottle: settings.defaultBottleDamageCharge,
+                                depositPerBottle: settings.defaultBottleDeposit,
+                                remarks: d.remarks
+                              });
+                              flash(tr(lang, `परतावा मंजूर केला व ${formatINR(credit)} ग्राहक वॉलेटमध्ये जमा झाले.`, `वापसी स्वीकृत व ${formatINR(credit)} वॉलेट में क्रेडिट हुए।`, `Approved return & credited ${formatINR(credit)} to customer wallet.`));
+                            }}
+                            className="px-4 py-2 bg-[#1D352B] text-white rounded-lg font-medium cursor-pointer"
+                          >
+                            {t.approveRefund}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="bg-white border border-[#E2DED5] rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#E2DED5] text-sm font-semibold">
+                {tr(lang, `ग्राहक बाटली लेजर (${bottleLedgers.length})`, `ग्राहक बोतल लेजर (${bottleLedgers.length})`, `Customer Bottle Ledger (${bottleLedgers.length})`)}
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F8F6] text-[#4A544E] border-b border-[#E2DED5]">
+                  <tr>
+                    <th className="py-2.5 px-4">{tr(lang, 'ग्राहक', 'ग्राहक', 'Customer')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'वितरित', 'जारी', 'Issued')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'परत', 'वापस', 'Returned')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'फुटल्या', 'खराब', 'Damaged')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'बाकी', 'बाकी', 'Outstanding')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'अनामत शिल्लक', 'जमा शेष', 'Deposit Balance')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE6]">
+                  {bottleLedgers.map((l) => (
+                    <tr key={l.id}>
+                      <td className="py-2.5 px-4 font-medium">{l.customerName}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{l.qtyIssued}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{l.qtyReturned}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{l.qtyDamaged}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">{l.qtyOutstanding}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#92400E]">{formatINR(l.currentDepositBalance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: Payments, Refunds & COD Reconciliation */}
+        {tab === 'payments' && (
+          <div className="space-y-6">
+            <h1 className="font-display text-2xl font-semibold text-[#161B18]">{tr(lang, 'पेमेंट्स, परतावा आणि COD ताळमेळ', 'भुगतान, रिफंड व COD मिलान', 'Payments, Refunds & COD Reconciliation')}</h1>
+
+            <div className="overflow-x-auto bg-white border border-[#E2DED5] rounded-xl">
+              <div className="px-5 py-3.5 border-b border-[#E2DED5] flex justify-between items-center">
+                <span className="text-sm font-semibold">{tr(lang, 'COD वसुली आणि दैनंदिन ताळमेळ', 'COD संग्रह और दैनिक मिलान', 'COD Collections & Daily Reconciliation')}</span>
+                <button
+                  onClick={() =>
+                    downloadSafeCsv(
+                      'govardhan-cod-reconciliation',
+                      ['Order', 'Customer', 'Due', 'Collected', 'Status', 'Receipt'],
+                      codCollections.map((c) => [c.orderNumber, c.customerName, c.amountDue, c.amountCollected, c.status, c.receiptNumber || ''])
+                    )
+                  }
+                  className="text-xs text-[#1D352B] font-medium hover:underline cursor-pointer"
+                >
+                  {t.exportCsv}
+                </button>
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F8F6] text-[#4A544E] border-b border-[#E2DED5]">
+                  <tr>
+                    <th className="py-2.5 px-4">{tr(lang, 'ऑर्डर क्र.', 'ऑर्डर क्र.', 'Order')}</th>
+                    <th className="py-2.5 px-4">{tr(lang, 'ग्राहक', 'ग्राहक', 'Customer')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'येणे बाकी', 'देय', 'Due')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'जमा', 'संग्रहित', 'Collected')}</th>
+                    <th className="py-2.5 px-4">{tr(lang, 'स्थिती', 'स्थिति', 'Status')}</th>
+                    <th className="py-2.5 px-4 text-right">{tr(lang, 'कृती', 'कार्रवाई', 'Action')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE6]">
+                  {codCollections.map((c) => (
+                    <tr key={c.id}>
+                      <td className="py-2.5 px-4 font-mono">{c.orderNumber}</td>
+                      <td className="py-2.5 px-4">{c.customerName}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(c.amountDue)}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(c.amountCollected)}</td>
+                      <td className="py-2.5 px-4 font-medium">{formatStatus(c.status, lang)}</td>
+                      <td className="py-2.5 px-4 text-right">
+                        {c.status === 'COD_COLLECTED' && (
+                          <button
+                            onClick={async () => {
+                              await onReconcileCod(c.id);
+                              flash(tr(lang, `${c.orderNumber} चा ताळमेळ पूर्ण केला.`, `${c.orderNumber} का मिलान पूर्ण हुआ।`, `Reconciled ${c.orderNumber}.`));
+                            }}
+                            className="px-3 py-1 bg-[#1D352B] text-white rounded text-xs cursor-pointer"
+                          >
+                            {tr(lang, 'ताळमेळ पूर्ण करा', 'मिलान पूर्ण करें', 'Mark Reconciled')}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="bg-white border border-[#E2DED5] rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#E2DED5] text-sm font-semibold">
+                {tr(lang, `मंजूर परतावा आणि अनामत क्रेडिट्स (${refunds.length})`, `स्वीकृत रिफंड व जमा क्रेडिट (${refunds.length})`, `Authorized Refunds & Deposit Credits (${refunds.length})`)}
+              </div>
+              {refunds.length === 0 ? (
+                <p className="p-5 text-xs text-[#6A746E]">{tr(lang, 'अद्याप कोणताही परतावा प्रक्रिया केलेला नाही.', 'अभी तक कोई रिफंड नहीं किया गया।', 'No refunds processed yet.')}</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F8F8F6] text-[#4A544E] border-b border-[#E2DED5]">
+                    <tr>
+                      <th className="py-2.5 px-4">ID</th>
+                      <th className="py-2.5 px-4">{tr(lang, 'कारण', 'कारण', 'Reason')}</th>
+                      <th className="py-2.5 px-4">{tr(lang, 'पद्धत', 'विधि', 'Method')}</th>
+                      <th className="py-2.5 px-4 text-right">{tr(lang, 'रक्कम', 'राशि', 'Amount')}</th>
+                      <th className="py-2.5 px-4">{tr(lang, 'स्थिती', 'स्थिति', 'Status')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFECE6]">
+                    {refunds.map((r) => (
+                      <tr key={r.id}>
+                        <td className="py-2.5 px-4 font-mono">{r.id.slice(0, 12)}</td>
+                        <td className="py-2.5 px-4">{r.reason}</td>
+                        <td className="py-2.5 px-4">{r.method}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(r.amount)}</td>
+                        <td className="py-2.5 px-4 text-[#166534] font-medium">{formatStatus(r.status, lang)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* NEW TAB: Regular & Random Customers + CSV Upload */}
+        {tab === 'customers' && (
+          <AdminCustomersPanel
+            lang={lang}
+            customers={customers}
+            products={products}
+            onSaveCustomer={onSaveCustomer}
+            onBulkImportCustomers={onBulkImportCustomers}
+            onDeleteCustomer={onDeleteCustomer}
+            onFlash={flash}
+          />
+        )}
+
+        {/* NEW TAB: Products & Categories CRUD */}
+        {tab === 'catalog' && (
+          <AdminCatalogPanel
+            lang={lang}
+            products={products}
+            categories={categories}
+            onSaveProduct={onSaveProduct}
+            onDeleteProduct={onDeleteProduct}
+            onSaveCategory={onSaveCategory}
+            onDeleteCategory={onDeleteCategory}
+            onFlash={flash}
+          />
+        )}
+
+        {/* NEW TAB: Subscription Daily Scheduler & Staff Roles */}
+        {tab === 'scheduler' && (
+          <AdminSchedulerAndStaffPanel
+            lang={lang}
+            dailyTasks={dailyTasks}
+            staffRoles={staffRoles}
+            onGenerateTasks={onGenerateTasks}
+            onSaveStaff={onSaveStaff}
+            onFlash={flash}
+          />
+        )}
+
+        {/* NEW TAB: Maharashtra PIN Codes & Coupons */}
+        {tab === 'serviceability' && (
+          <AdminServiceabilityPanel
+            lang={lang}
+            pincodes={pincodes}
+            coupons={coupons}
+            onSavePincode={onSavePincode}
+            onDeletePincode={onDeletePincode}
+            onSaveCoupon={onSaveCoupon}
+            onDeleteCoupon={onDeleteCoupon}
+            onFlash={flash}
+          />
+        )}
+
+        {/* TAB 6: Brand, Banners & Business Policies */}
+        {tab === 'settings' && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await onSaveSettings(editingSettings);
+              flash(tr(lang, 'ब्रँड लोगो, बॅनर, COD, अंतिम वेळ आणि बाटली धोरणे जतन केली.', 'ब्रांड लोगो, बैनर, COD व बोतल नीतियां सहेजी गईं।', 'Brand logo, banner, COD, cutoff time & bottle policies updated.'));
+            }}
+            className="bg-white border border-[#E2DED5] rounded-xl p-6 space-y-5 max-w-2xl"
+          >
+            <h1 className="font-display text-2xl font-semibold text-[#161B18]">{tr(lang, 'ब्रँड ओळख, बॅनर्स आणि धोरणे', 'ब्रांड पहचान, बैनर और नीतियां', 'Brand Identity, Banners & Policies')}</h1>
+
+            <div className="space-y-3 text-xs pb-4 border-b border-[#EFECE6]">
+              <label className="block">
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'ब्रँड लोगो URL (बदलण्यायोग्य)', 'ब्रांड लोगो URL (बदलने योग्य)', 'Brand Logo URL (replaceable)')}</span>
+                <input
+                  type="text"
+                  value={editingSettings.brandLogoUrl || ''}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, brandLogoUrl: e.target.value })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'मुख्य बॅनर URL (बदलण्यायोग्य)', 'मुख्य बैनर URL (बदलने योग्य)', 'Hero Banner URL (replaceable)')}</span>
+                <input
+                  type="text"
+                  value={editingSettings.heroBannerUrl || ''}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, heroBannerUrl: e.target.value })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label>
+                  <span className="text-[#4A544E] block mb-1">{tr(lang, 'घोषवाक्य (मराठी)', 'टैगलाइन (मराठी)', 'Tagline (Marathi)')}</span>
+                  <input
+                    type="text"
+                    value={editingSettings.taglineMr || ''}
+                    onChange={(e) => setEditingSettings({ ...editingSettings, taglineMr: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg"
+                  />
+                </label>
+                <label>
+                  <span className="text-[#4A544E] block mb-1">{tr(lang, 'घोषवाक्य (English ऐच्छिक)', 'टैगलाइन (English वैकल्पिक)', 'Tagline (English)')}</span>
+                  <input
+                    type="text"
+                    value={editingSettings.taglineEn || ''}
+                    onChange={(e) => setEditingSettings({ ...editingSettings, taglineEn: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label>
+                  <span className="text-[#4A544E] block mb-1">{tr(lang, 'दैनंदिन ऑर्डर अंतिम वेळ', 'दैनिक ऑर्डर अंतिम समय', 'Daily Delivery Cutoff Time')}</span>
+                  <input
+                    type="time"
+                    value={editingSettings.deliveryCutoffTime || '21:00'}
+                    onChange={(e) => setEditingSettings({ ...editingSettings, deliveryCutoffTime: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                  />
+                </label>
+                <label>
+                  <span className="text-[#4A544E] block mb-1">{tr(lang, 'सुट्टीच्या तारखा (YYYY-MM-DD, स्वल्पविरामाने)', 'अवकाश तिथियां (YYYY-MM-DD)', 'Holiday Dates (YYYY-MM-DD, comma-separated)')}</span>
+                  <input
+                    type="text"
+                    value={(editingSettings.holidays || []).join(', ')}
+                    onChange={(e) =>
+                      setEditingSettings({
+                        ...editingSettings,
+                        holidays: e.target.value.split(',').map((s) => s.trim()).filter(Boolean)
+                      })
+                    }
+                    placeholder="2027-01-26, 2027-05-01"
+                    className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between text-sm">
+              <span>{tr(lang, 'कॅश ऑन डिलिव्हरी (COD) सुरू ठेवा', 'कैश ऑन डिलीवरी (COD) सक्षम करें', 'Enable Cash on Delivery (COD)')}</span>
+              <input
+                type="checkbox"
+                checked={editingSettings.codEnabled}
+                onChange={(e) => setEditingSettings({ ...editingSettings, codEnabled: e.target.checked })}
+                className="accent-[#1D352B] w-4 h-4"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-4 text-xs">
+              <label>
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'किमान COD ऑर्डर (₹)', 'न्यूनतम COD ऑर्डर (₹)', 'Min COD Order (₹)')}</span>
+                <input
+                  type="number"
+                  value={editingSettings.codMinOrder}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, codMinOrder: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'कमाल COD ऑर्डर (₹)', 'अधिकतम COD ऑर्डर (₹)', 'Max COD Order (₹)')}</span>
+                <input
+                  type="number"
+                  value={editingSettings.codMaxOrder}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, codMaxOrder: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'काचेची बाटली अनामत (₹)', 'कांच बोतल जमा (₹)', 'Glass Bottle Deposit (₹)')}</span>
+                <input
+                  type="number"
+                  value={editingSettings.defaultBottleDeposit}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, defaultBottleDeposit: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'फुटलेल्या बाटलीचे शुल्क (₹)', 'क्षतिग्रस्त बोतल शुल्क (₹)', 'Damaged Bottle Charge (₹)')}</span>
+                <input
+                  type="number"
+                  value={editingSettings.defaultBottleDamageCharge}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, defaultBottleDamageCharge: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'डिलिव्हरी शुल्क (₹)', 'डिलीवरी शुल्क (₹)', 'Delivery Fee (₹)')}</span>
+                <input
+                  type="number"
+                  value={editingSettings.deliveryFee}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, deliveryFee: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+              <label>
+                <span className="text-[#4A544E] block mb-1">{tr(lang, 'किती रकमेवर मोफत डिलिव्हरी (₹)', 'मुफ्त डिलीवरी न्यूनतम (₹)', 'Free Delivery Above (₹)')}</span>
+                <input
+                  type="number"
+                  value={editingSettings.freeDeliveryAbove}
+                  onChange={(e) => setEditingSettings({ ...editingSettings, freeDeliveryAbove: Number(e.target.value) })}
+                  className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+                />
+              </label>
+            </div>
+
+            <label className="block text-xs">
+              <span className="text-[#4A544E] block mb-1">{t.deliveryMode}</span>
+              <select
+                value={editingSettings.deliveryMode}
+                onChange={(e) => setEditingSettings({ ...editingSettings, deliveryMode: e.target.value as 'OWN' | 'THIRD_PARTY' })}
+                className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg bg-white"
+              >
+                <option value="OWN">{tr(lang, 'स्वतःची डिलिव्हरी टीम', 'अपनी डिलीवरी टीम', 'Own Delivery Fleet')}</option>
+                <option value="THIRD_PARTY">{tr(lang, 'बाहेरील डिलिव्हरी पार्टनर', 'थर्ड-पार्टी डिलीवरी पार्टनर', 'Third-Party Delivery Partner')}</option>
+              </select>
+            </label>
+
+            <label className="block text-xs">
+              <span className="text-[#4A544E] block mb-1">{tr(lang, 'परवानगी असलेले महाराष्ट्र COD पिनकोड (स्वल्पविरामाने)', 'अनुमत महाराष्ट्र COD पिनकोड', 'Allowed Maharashtra COD PIN Codes (comma-separated)')}</span>
+              <input
+                type="text"
+                value={editingSettings.allowedPincodes.join(', ')}
+                onChange={(e) =>
+                  setEditingSettings({
+                    ...editingSettings,
+                    allowedPincodes: e.target.value.split(',').map((s) => s.trim()).filter(Boolean)
+                  })
+                }
+                className="w-full px-3 py-2 border border-[#D8D3C8] rounded-lg font-mono"
+              />
+            </label>
+
+            <button type="submit" className="px-6 py-2.5 bg-[#1D352B] text-white text-sm font-medium rounded-lg cursor-pointer">
+              {tr(lang, 'ब्रँड आणि धोरणे जतन करा', 'ब्रांड और नीतियां सहेजें', 'Save Brand & Policies')}
+            </button>
+          </form>
+        )}
+
+        {/* TAB 7: Audit Logs */}
+        {tab === 'audit' && (
+          <div className="bg-white border border-[#E2DED5] rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E2DED5] text-sm font-semibold">
+              {tr(lang, `अपरिवर्तनीय प्रशासकीय ऑडिट नोंदी (${auditLogs.length})`, `अपरिवर्तनीय ऑडिट लॉग (${auditLogs.length})`, `Immutable Administrative Audit Logs (${auditLogs.length})`)}
+            </div>
+            {auditLogs.length === 0 ? (
+              <p className="p-5 text-xs text-[#6A746E]">{tr(lang, 'अद्याप कोणत्याही ऑडिट नोंदी नाहीत.', 'अभी कोई ऑडिट लॉग नहीं है।', 'No audit logs yet.')}</p>
+            ) : (
+              <div className="divide-y divide-[#EFECE6] text-xs">
+                {auditLogs.map((log) => (
+                  <div key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:justify-between gap-1">
+                    <div>
+                      <span className="font-mono font-semibold text-[#1D352B]">{log.action}</span>
+                      <span className="text-[#6A746E]"> · {log.actorEmail}</span>
+                      <p className="text-[#4A544E] mt-0.5">{log.details}</p>
+                    </div>
+                    <span className="font-mono text-[#6A746E] shrink-0">
+                      {new Date(log.createdAt).toLocaleString(lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN', { timeZone: 'Asia/Kolkata' })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};

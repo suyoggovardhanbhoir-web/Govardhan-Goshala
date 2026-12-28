@@ -1,0 +1,538 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Customer, delivery partner, or admin profile record (PII protected)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 400 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "city": { "type": "string", "maxLength": 80 },
+        "preferredLang": { "type": "string", "enum": ["mr", "hi", "en"] },
+        "role": { "type": "string", "enum": ["CUSTOMER", "DELIVERY_PARTNER", "ADMIN"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Govardhan Goshala dairy product with dual pricing and packaging support",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "maxLength": 64 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "nameMr": { "type": "string", "maxLength": 120 },
+        "nameHi": { "type": "string", "maxLength": 120 },
+        "descriptionEn": { "type": "string", "maxLength": 500 },
+        "descriptionMr": { "type": "string", "maxLength": 500 },
+        "descriptionHi": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["MILK", "GHEE", "CURD", "BUTTERMILK", "PANEER", "BUTTER"] },
+        "variantLabel": { "type": "string", "maxLength": 60 },
+        "unit": { "type": "string", "enum": ["ml", "litre", "gram", "kg"] },
+        "unitQuantity": { "type": "number" },
+        "oneTimePrice": { "type": "number" },
+        "subscriptionPrice": { "type": "number" },
+        "subscriptionEnabled": { "type": "boolean" },
+        "taxRatePercent": { "type": "number" },
+        "supportedPackaging": { "type": "array" },
+        "codAllowed": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "effectiveDate": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "stockQty": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "nameEn", "category", "unit", "oneTimePrice", "subscriptionPrice", "subscriptionEnabled", "active"]
+    },
+    "ProductVariant": {
+      "title": "ProductVariant",
+      "description": "Size or pack variant for a product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "enum": ["ml", "litre", "gram", "kg"] },
+        "quantity": { "type": "number" },
+        "oneTimePrice": { "type": "number" },
+        "subscriptionPrice": { "type": "number" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "productId", "label", "unit", "oneTimePrice", "subscriptionPrice", "active"]
+    },
+    "ProductPricing": {
+      "title": "ProductPricing",
+      "description": "Effective dual pricing configuration per product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "oneTimePrice": { "type": "number" },
+        "subscriptionPrice": { "type": "number" },
+        "subscriptionEnabled": { "type": "boolean" },
+        "effectiveDate": { "type": "string", "maxLength": 40 },
+        "existingSubscriptionPolicy": { "type": "string", "enum": ["APPLY_ON_RENEWAL", "NOTIFY_7_DAYS", "GRANDFATHER"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "productId", "oneTimePrice", "subscriptionPrice", "effectiveDate"]
+    },
+    "PricingHistory": {
+      "title": "PricingHistory",
+      "description": "Immutable audit log of product price revisions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "oldOneTimePrice": { "type": "number" },
+        "newOneTimePrice": { "type": "number" },
+        "oldSubscriptionPrice": { "type": "number" },
+        "newSubscriptionPrice": { "type": "number" },
+        "effectiveDate": { "type": "string", "maxLength": 40 },
+        "changedBy": { "type": "string", "maxLength": 180 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "productId", "newOneTimePrice", "newSubscriptionPrice", "effectiveDate", "changedBy", "createdAt"]
+    },
+    "PackagingType": {
+      "title": "PackagingType",
+      "description": "Milk Pouch or Reusable Glass Bottle definition",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "enum": ["MILK_POUCH", "GLASS_BOTTLE", "JAR", "MATKA"] },
+        "code": { "type": "string", "maxLength": 64 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "nameEn": { "type": "string", "maxLength": 100 },
+        "nameMr": { "type": "string", "maxLength": 100 },
+        "nameHi": { "type": "string", "maxLength": 100 },
+        "sizeLabel": { "type": "string", "maxLength": 40 },
+        "packagingCharge": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "refundAmount": { "type": "number" },
+        "damageCharge": { "type": "number" },
+        "isReusable": { "type": "boolean" },
+        "returnPolicy": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "nameEn", "packagingCharge", "depositAmount", "isReusable", "active"]
+    },
+    "PackagingInventory": {
+      "title": "PackagingInventory",
+      "description": "Inventory counters for pouches and containers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "packagingId": { "type": "string", "maxLength": 64 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "availableQty": { "type": "number" },
+        "reservedQty": { "type": "number" },
+        "damagedQty": { "type": "number" },
+        "reorderLevel": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "packagingId", "availableQty", "updatedAt"]
+    },
+    "BottleInventory": {
+      "title": "BottleInventory",
+      "description": "Aggregate reusable glass bottle stock by lifecycle status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "sizeLabel": { "type": "string", "maxLength": 40 },
+        "available": { "type": "number" },
+        "issued": { "type": "number" },
+        "returned": { "type": "number" },
+        "inspectionPending": { "type": "number" },
+        "accepted": { "type": "number" },
+        "damaged": { "type": "number" },
+        "lost": { "type": "number" },
+        "sanitizationPending": { "type": "number" },
+        "readyForReuse": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "sku", "available", "issued", "readyForReuse", "updatedAt"]
+    },
+    "BottleLedger": {
+      "title": "BottleLedger",
+      "description": "Per-customer reusable glass bottle deposit ledger",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "bottleType": { "type": "string", "maxLength": 64 },
+        "qtyIssued": { "type": "number" },
+        "qtyReturned": { "type": "number" },
+        "qtyDamaged": { "type": "number" },
+        "qtyLost": { "type": "number" },
+        "qtyOutstanding": { "type": "number" },
+        "depositCollected": { "type": "number" },
+        "depositCredited": { "type": "number" },
+        "damageCharges": { "type": "number" },
+        "currentDepositBalance": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "qtyIssued", "qtyReturned", "qtyOutstanding", "depositCollected", "depositCredited", "currentDepositBalance"]
+    },
+    "BottleReturn": {
+      "title": "BottleReturn",
+      "description": "Customer empty glass bottle return request and verification workflow",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 400 },
+        "requestedQty": { "type": "number" },
+        "collectedQty": { "type": "number" },
+        "acceptedQty": { "type": "number" },
+        "damagedQty": { "type": "number" },
+        "depositPerBottle": { "type": "number" },
+        "damageChargePerBottle": { "type": "number" },
+        "refundAmount": { "type": "number" },
+        "refundMethod": { "type": "string", "enum": ["WALLET", "ORIGINAL_PAYMENT"] },
+        "refundProcessed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["REQUESTED", "COLLECTED", "INSPECTION_PENDING", "ACCEPTED", "DAMAGED", "LOST", "SANITIZATION_PENDING", "READY_FOR_REUSE", "REJECTED"] },
+        "deliveryPartnerId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "requestedQty", "status", "refundMethod", "refundProcessed", "createdAt", "updatedAt"]
+    },
+    "BottleInspection": {
+      "title": "BottleInspection",
+      "description": "Staff quality inspection and sanitization log for returned bottles",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "returnId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "acceptedQty": { "type": "number" },
+        "damagedQty": { "type": "number" },
+        "sanitizationStatus": { "type": "string", "enum": ["SANITIZATION_PENDING", "READY_FOR_REUSE", "DISPOSED"] },
+        "inspectorEmail": { "type": "string", "maxLength": 180 },
+        "remarks": { "type": "string", "maxLength": 300 },
+        "inspectedAt": { "type": "string" }
+      },
+      "required": ["id", "returnId", "acceptedQty", "damagedQty", "sanitizationStatus", "inspectorEmail", "inspectedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer dairy order retaining original immutable price snapshot",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 400 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "purchaseType": { "type": "string", "enum": ["ONE_TIME", "SUBSCRIPTION"] },
+        "paymentMethod": { "type": "string", "enum": ["ONLINE_UPI", "RAZORPAY", "COD"] },
+        "paymentStatus": { "type": "string", "enum": ["PENDING", "AUTHORIZED", "PAID", "FAILED", "REFUND_PENDING", "REFUNDED", "PARTIALLY_REFUNDED", "COD_DUE", "COD_COLLECTED", "CANCELLED"] },
+        "deliveryStatus": { "type": "string", "enum": ["PLACED", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"] },
+        "deliveryPartnerId": { "type": "string", "maxLength": 128 },
+        "deliveryMode": { "type": "string", "enum": ["OWN", "THIRD_PARTY"] },
+        "deliveryInstructions": { "type": "string", "maxLength": 300 },
+        "productSubtotal": { "type": "number" },
+        "packagingCharges": { "type": "number" },
+        "bottleDeposits": { "type": "number" },
+        "deliveryCharges": { "type": "number" },
+        "taxes": { "type": "number" },
+        "discount": { "type": "number" },
+        "walletCreditApplied": { "type": "number" },
+        "finalPayable": { "type": "number" },
+        "bottleCountIssued": { "type": "number" },
+        "itemSummary": { "type": "string", "maxLength": 400 },
+        "packagingSummary": { "type": "string", "maxLength": 200 },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "orderNumber", "userId", "purchaseType", "paymentMethod", "paymentStatus", "deliveryStatus", "productSubtotal", "bottleDeposits", "finalPayable", "createdAt", "updatedAt"]
+    },
+    "OrderItem": {
+      "title": "OrderItem",
+      "description": "Immutable line item price snapshot belonging to an order",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "variantLabel": { "type": "string", "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "purchaseType": { "type": "string", "enum": ["ONE_TIME", "SUBSCRIPTION"] },
+        "unitPrice": { "type": "number" },
+        "packagingType": { "type": "string", "maxLength": 40 },
+        "packagingCharge": { "type": "number" },
+        "bottleDeposit": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "lineTotal": { "type": "number" }
+      },
+      "required": ["id", "orderId", "userId", "productId", "quantity", "purchaseType", "unitPrice", "packagingType", "bottleDeposit"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Recurring daily/alternate milk & dairy subscription plan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "packagingType": { "type": "string", "enum": ["MILK_POUCH", "GLASS_BOTTLE"] },
+        "quantityPerDelivery": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["DAILY", "ALTERNATE", "WEEKDAYS"] },
+        "billingMethod": { "type": "string", "enum": ["PREPAID_WEEKLY", "PREPAID_MONTHLY", "MONTHLY_BILLING", "PAY_PER_DELIVERY", "AUTHORIZED_MANDATE"] },
+        "unitSubscriptionPrice": { "type": "number" },
+        "bottleDepositPerUnit": { "type": "number" },
+        "deliveriesPerCycle": { "type": "number" },
+        "cycleAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "outstandingAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["PENDING", "AUTHORIZED", "PAID", "COD_DUE", "COD_COLLECTED", "FAILED", "CANCELLED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "CANCELLED"] },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "productId", "packagingType", "quantityPerDelivery", "billingMethod", "unitSubscriptionPrice", "status", "createdAt", "updatedAt"]
+    },
+    "SubscriptionDelivery": {
+      "title": "SubscriptionDelivery",
+      "description": "Scheduled daily delivery row for a subscription",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "subscriptionId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "deliveryDate": { "type": "string", "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "packagingType": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["SCHEDULED", "SKIPPED", "PAUSED", "DELIVERED", "MISSED"] },
+        "emptyBottlesCollected": { "type": "number" },
+        "damagedBottles": { "type": "number" }
+      },
+      "required": ["id", "subscriptionId", "userId", "deliveryDate", "status"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Primary payment record tied to an order or subscription",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "method": { "type": "string", "enum": ["ONLINE_UPI", "RAZORPAY", "COD"] },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "AUTHORIZED", "PAID", "FAILED", "REFUND_PENDING", "REFUNDED", "PARTIALLY_REFUNDED", "COD_DUE", "COD_COLLECTED", "CANCELLED"] },
+        "gatewayOrderId": { "type": "string", "maxLength": 128 },
+        "gatewayPaymentId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "method", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Immutable gateway/COD event transaction log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "amount": { "type": "number" },
+        "gatewayRef": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "paymentId", "userId", "eventType", "amount", "createdAt"]
+    },
+    "Refund": {
+      "title": "Refund",
+      "description": "Authorized refund for online orders or bottle deposit returns",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "returnId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "method": { "type": "string", "enum": ["WALLET", "ORIGINAL_PAYMENT"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "PROCESSED", "FAILED"] },
+        "authorizedBy": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "amount", "reason", "method", "status", "createdAt"]
+    },
+    "CustomerWallet": {
+      "title": "CustomerWallet",
+      "description": "Customer wallet liability holding approved bottle deposit credits",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "balance": { "type": "number" },
+        "totalCredited": { "type": "number" },
+        "totalUsed": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "balance", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Wallet credit/debit ledger record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["BOTTLE_DEPOSIT_CREDIT", "ORDER_PAYMENT", "REFUND_CREDIT", "ADMIN_ADJUSTMENT"] },
+        "amount": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "type", "amount", "referenceId", "createdAt"]
+    },
+    "CodCollection": {
+      "title": "CodCollection",
+      "description": "Cash on delivery collection record verified by delivery partner",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "amountDue": { "type": "number" },
+        "amountCollected": { "type": "number" },
+        "status": { "type": "string", "enum": ["COD_DUE", "COD_COLLECTED", "RECONCILED"] },
+        "deliveryPartnerId": { "type": "string", "maxLength": 128 },
+        "deliveryPartnerName": { "type": "string", "maxLength": 120 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "collectedAt": { "type": "string" },
+        "reconciledAt": { "type": "string" }
+      },
+      "required": ["id", "orderId", "userId", "amountDue", "status"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Immutable invoice separating product revenue from refundable bottle deposits",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "productSubtotal": { "type": "number" },
+        "packagingCharges": { "type": "number" },
+        "bottleDeposits": { "type": "number" },
+        "deliveryCharges": { "type": "number" },
+        "taxes": { "type": "number" },
+        "discount": { "type": "number" },
+        "walletCreditApplied": { "type": "number" },
+        "finalPayable": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "maxLength": 40 },
+        "issuedAt": { "type": "string" }
+      },
+      "required": ["id", "invoiceNumber", "orderId", "userId", "productSubtotal", "bottleDeposits", "finalPayable", "issuedAt"]
+    },
+    "BusinessSettings": {
+      "title": "BusinessSettings",
+      "description": "Global COD, delivery, bottle policy, and subscription billing settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "codEnabled": { "type": "boolean" },
+        "codMinOrder": { "type": "number" },
+        "codMaxOrder": { "type": "number" },
+        "allowedPincodes": { "type": "array" },
+        "deliveryFee": { "type": "number" },
+        "freeDeliveryAbove": { "type": "number" },
+        "defaultBottleDeposit": { "type": "number" },
+        "defaultBottleRefund": { "type": "number" },
+        "defaultBottleDamageCharge": { "type": "number" },
+        "deliveryMode": { "type": "string", "enum": ["OWN", "THIRD_PARTY"] },
+        "subscriptionBillingMethods": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "codEnabled", "defaultBottleDeposit", "deliveryFee"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Administrative and financial mutation audit trail",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "action": { "type": "string", "maxLength": 100 },
+        "entityType": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "actorEmail", "action", "entityType", "entityId", "createdAt"]
+    },
+    "RoleGrant": {
+      "title": "RoleGrant",
+      "description": "Admin or Delivery Partner role authorization grant",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "assignedAt": { "type": "string" }
+      },
+      "required": ["uid", "email", "active"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles (PII restricted to owner/admin)" },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/RoleGrant" }, "description": "Admin role grants" },
+    "/delivery_partners/{userId}": { "schema": { "$ref": "#/entities/RoleGrant" }, "description": "Authorized delivery partner role grants" },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Public dairy catalog" },
+    "/product_variants/{variantId}": { "schema": { "$ref": "#/entities/ProductVariant" }, "description": "Product variants" },
+    "/product_pricing/{pricingId}": { "schema": { "$ref": "#/entities/ProductPricing" }, "description": "Dual pricing schedule" },
+    "/pricing_history/{historyId}": { "schema": { "$ref": "#/entities/PricingHistory" }, "description": "Immutable pricing audit history" },
+    "/packaging_types/{packagingId}": { "schema": { "$ref": "#/entities/PackagingType" }, "description": "Milk pouch and glass bottle definitions" },
+    "/packaging_inventory/{inventoryId}": { "schema": { "$ref": "#/entities/PackagingInventory" }, "description": "Packaging stock counters" },
+    "/bottle_inventory/{bottleId}": { "schema": { "$ref": "#/entities/BottleInventory" }, "description": "Reusable glass bottle status pool" },
+    "/bottle_ledger/{ledgerId}": { "schema": { "$ref": "#/entities/BottleLedger" }, "description": "Customer bottle deposit ledger" },
+    "/bottle_returns/{returnId}": { "schema": { "$ref": "#/entities/BottleReturn" }, "description": "Bottle return requests and workflow" },
+    "/bottle_inspections/{inspectionId}": { "schema": { "$ref": "#/entities/BottleInspection" }, "description": "Staff bottle inspection and sanitization records" },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Customer orders with immutable price snapshot" },
+    "/order_items/{itemId}": { "schema": { "$ref": "#/entities/OrderItem" }, "description": "Line item snapshots" },
+    "/subscriptions/{subscriptionId}": { "schema": { "$ref": "#/entities/Subscription" }, "description": "Daily milk subscriptions" },
+    "/subscription_deliveries/{deliveryId}": { "schema": { "$ref": "#/entities/SubscriptionDelivery" }, "description": "Daily subscription delivery logs" },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Order & subscription payments" },
+    "/payment_transactions/{txId}": { "schema": { "$ref": "#/entities/PaymentTransaction" }, "description": "Payment gateway/COD events" },
+    "/refunds/{refundId}": { "schema": { "$ref": "#/entities/Refund" }, "description": "Authorized refunds" },
+    "/customer_wallets/{walletId}": { "schema": { "$ref": "#/entities/CustomerWallet" }, "description": "Customer wallet liability balances" },
+    "/wallet_transactions/{txId}": { "schema": { "$ref": "#/entities/WalletTransaction" }, "description": "Wallet ledger entries" },
+    "/cod_collections/{codId}": { "schema": { "$ref": "#/entities/CodCollection" }, "description": "COD collection and daily reconciliation" },
+    "/invoices/{invoiceId}": { "schema": { "$ref": "#/entities/Invoice" }, "description": "Immutable invoices" },
+    "/business_settings/{settingId}": { "schema": { "$ref": "#/entities/BusinessSettings" }, "description": "COD, delivery, and bottle deposit settings" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Audit logs for admin actions" }
+  }
+}

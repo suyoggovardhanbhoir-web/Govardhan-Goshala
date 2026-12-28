@@ -1,0 +1,536 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net - default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Helper Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'suyoggovardhanbhoir@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isDeliveryPartner() {
+      return isVerified() && (
+        isAdmin() ||
+        exists(/databases/$(database)/documents/delivery_partners/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function validStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function validNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'address', 'pincode', 'city', 'preferredLang', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && validStr(d.displayName, 120)
+        && validStr(d.email, 180)
+        && (!('phone' in d) || validStr(d.phone, 20))
+        && (!('address' in d) || validStr(d.address, 400))
+        && (!('pincode' in d) || validStr(d.pincode, 10))
+        && (!('city' in d) || validStr(d.city, 80))
+        && (!('preferredLang' in d) || d.preferredLang in ['mr', 'hi', 'en'])
+        && d.role in ['CUSTOMER', 'DELIVERY_PARTNER', 'ADMIN']
+        && validStr(d.createdAt, 64)
+        && validStr(d.updatedAt, 64);
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['id', 'nameEn', 'category', 'unit', 'oneTimePrice', 'subscriptionPrice', 'subscriptionEnabled', 'active'])
+        && d.keys().hasOnly(['id', 'sku', 'nameEn', 'nameMr', 'nameHi', 'descriptionEn', 'descriptionMr', 'descriptionHi', 'category', 'variantLabel', 'unit', 'unitQuantity', 'oneTimePrice', 'subscriptionPrice', 'subscriptionEnabled', 'taxRatePercent', 'supportedPackaging', 'codAllowed', 'imageUrl', 'effectiveDate', 'active', 'stockQty', 'updatedAt'])
+        && isValidId(d.id)
+        && validStr(d.nameEn, 120)
+        && (!('nameMr' in d) || validStr(d.nameMr, 120))
+        && (!('nameHi' in d) || validStr(d.nameHi, 120))
+        && d.category in ['MILK', 'GHEE', 'CURD', 'BUTTERMILK', 'PANEER', 'BUTTER']
+        && d.unit in ['ml', 'litre', 'gram', 'kg']
+        && validNonNegNum(d.oneTimePrice)
+        && validNonNegNum(d.subscriptionPrice)
+        && d.subscriptionEnabled is bool
+        && d.active is bool
+        && (!('supportedPackaging' in d) || (d.supportedPackaging is list && d.supportedPackaging.size() <= 4));
+    }
+
+    function isValidOrder(d) {
+      return d.keys().hasAll(['id', 'orderNumber', 'userId', 'purchaseType', 'paymentMethod', 'paymentStatus', 'deliveryStatus', 'productSubtotal', 'bottleDeposits', 'finalPayable', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'orderNumber', 'userId', 'customerName', 'customerPhone', 'address', 'pincode', 'purchaseType', 'paymentMethod', 'paymentStatus', 'deliveryStatus', 'deliveryPartnerId', 'deliveryMode', 'deliveryInstructions', 'productSubtotal', 'packagingCharges', 'bottleDeposits', 'deliveryCharges', 'taxes', 'discount', 'walletCreditApplied', 'finalPayable', 'bottleCountIssued', 'itemSummary', 'packagingSummary', 'items', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && validStr(d.orderNumber, 64)
+        && isValidId(d.userId)
+        && d.purchaseType in ['ONE_TIME', 'SUBSCRIPTION']
+        && d.paymentMethod in ['ONLINE_UPI', 'RAZORPAY', 'COD']
+        && d.paymentStatus in ['PENDING', 'AUTHORIZED', 'PAID', 'FAILED', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED', 'COD_DUE', 'COD_COLLECTED', 'CANCELLED']
+        && d.deliveryStatus in ['PLACED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']
+        && validNonNegNum(d.productSubtotal)
+        && validNonNegNum(d.bottleDeposits)
+        && validNonNegNum(d.finalPayable)
+        && (!('items' in d) || (d.items is list && d.items.size() <= 25))
+        && validStr(d.createdAt, 64)
+        && validStr(d.updatedAt, 64);
+    }
+
+    function isValidOrderItem(d) {
+      return d.keys().hasAll(['id', 'orderId', 'userId', 'productId', 'quantity', 'purchaseType', 'unitPrice', 'packagingType', 'bottleDeposit'])
+        && d.keys().hasOnly(['id', 'orderId', 'userId', 'productId', 'productName', 'variantLabel', 'quantity', 'purchaseType', 'unitPrice', 'packagingType', 'packagingCharge', 'bottleDeposit', 'taxAmount', 'lineTotal'])
+        && isValidId(d.id)
+        && isValidId(d.orderId)
+        && isValidId(d.userId)
+        && isValidId(d.productId)
+        && validNonNegNum(d.quantity)
+        && d.purchaseType in ['ONE_TIME', 'SUBSCRIPTION']
+        && validNonNegNum(d.unitPrice)
+        && validNonNegNum(d.bottleDeposit);
+    }
+
+    function isValidSubscription(d) {
+      return d.keys().hasAll(['id', 'userId', 'productId', 'packagingType', 'quantityPerDelivery', 'billingMethod', 'unitSubscriptionPrice', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'userId', 'customerName', 'productId', 'productName', 'packagingType', 'quantityPerDelivery', 'frequency', 'billingMethod', 'unitSubscriptionPrice', 'bottleDepositPerUnit', 'deliveriesPerCycle', 'cycleAmount', 'paidAmount', 'outstandingAmount', 'paymentStatus', 'status', 'startDate', 'address', 'pincode', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isValidId(d.userId)
+        && isValidId(d.productId)
+        && d.packagingType in ['MILK_POUCH', 'GLASS_BOTTLE']
+        && validNonNegNum(d.quantityPerDelivery)
+        && d.billingMethod in ['PREPAID_WEEKLY', 'PREPAID_MONTHLY', 'MONTHLY_BILLING', 'PAY_PER_DELIVERY', 'AUTHORIZED_MANDATE']
+        && validNonNegNum(d.unitSubscriptionPrice)
+        && d.status in ['ACTIVE', 'PAUSED', 'CANCELLED']
+        && validStr(d.createdAt, 64)
+        && validStr(d.updatedAt, 64);
+    }
+
+    function isValidBottleReturn(d) {
+      return d.keys().hasAll(['id', 'userId', 'requestedQty', 'status', 'refundMethod', 'refundProcessed', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'userId', 'customerName', 'address', 'requestedQty', 'collectedQty', 'acceptedQty', 'damagedQty', 'depositPerBottle', 'damageChargePerBottle', 'refundAmount', 'refundMethod', 'refundProcessed', 'status', 'deliveryPartnerId', 'notes', 'receiptNumber', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isValidId(d.userId)
+        && validNonNegNum(d.requestedQty)
+        && d.requestedQty >= 1
+        && d.refundMethod in ['WALLET', 'ORIGINAL_PAYMENT']
+        && d.refundProcessed is bool
+        && d.status in ['REQUESTED', 'COLLECTED', 'INSPECTION_PENDING', 'ACCEPTED', 'DAMAGED', 'LOST', 'SANITIZATION_PENDING', 'READY_FOR_REUSE', 'REJECTED']
+        && validStr(d.createdAt, 64)
+        && validStr(d.updatedAt, 64);
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll(['id', 'userId', 'method', 'amount', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'orderId', 'userId', 'method', 'amount', 'status', 'gatewayOrderId', 'gatewayPaymentId', 'idempotencyKey', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isValidId(d.userId)
+        && d.method in ['ONLINE_UPI', 'RAZORPAY', 'COD']
+        && validNonNegNum(d.amount)
+        && d.status in ['PENDING', 'AUTHORIZED', 'PAID', 'FAILED', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED', 'COD_DUE', 'COD_COLLECTED', 'CANCELLED'];
+    }
+
+    function isValidCodCollection(d) {
+      return d.keys().hasAll(['id', 'orderId', 'userId', 'amountDue', 'status'])
+        && d.keys().hasOnly(['id', 'orderId', 'orderNumber', 'userId', 'customerName', 'amountDue', 'amountCollected', 'status', 'deliveryPartnerId', 'deliveryPartnerName', 'receiptNumber', 'collectedAt', 'reconciledAt'])
+        && isValidId(d.id)
+        && isValidId(d.orderId)
+        && isValidId(d.userId)
+        && validNonNegNum(d.amountDue)
+        && d.status in ['COD_DUE', 'COD_COLLECTED', 'RECONCILED'];
+    }
+
+    function isValidInvoice(d) {
+      return d.keys().hasAll(['id', 'invoiceNumber', 'orderId', 'userId', 'productSubtotal', 'bottleDeposits', 'finalPayable', 'issuedAt'])
+        && d.keys().hasOnly(['id', 'invoiceNumber', 'orderId', 'userId', 'customerName', 'productSubtotal', 'packagingCharges', 'bottleDeposits', 'deliveryCharges', 'taxes', 'discount', 'walletCreditApplied', 'finalPayable', 'paymentMethod', 'paymentStatus', 'issuedAt'])
+        && isValidId(d.id)
+        && isValidId(d.orderId)
+        && isValidId(d.userId)
+        && validStr(d.invoiceNumber, 64)
+        && validNonNegNum(d.productSubtotal)
+        && validNonNegNum(d.bottleDeposits)
+        && validNonNegNum(d.finalPayable);
+    }
+
+    function isValidCustomerRecord(d) {
+      return d.keys().hasAll(['id', 'name', 'customerType', 'village', 'pincode', 'state', 'dailyQty', 'packagingType', 'paymentPreference', 'active', 'source', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'phone', 'customerType', 'village', 'address', 'pincode', 'state', 'preferredProductId', 'preferredProductName', 'dailyQty', 'packagingType', 'paymentPreference', 'active', 'notes', 'source', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && validStr(d.name, 120)
+        && (!('phone' in d) || validStr(d.phone, 24))
+        && d.customerType in ['REGULAR', 'RANDOM']
+        && validStr(d.village, 100)
+        && (!('address' in d) || validStr(d.address, 400))
+        && validStr(d.pincode, 10)
+        && d.state == 'Maharashtra'
+        && (!('preferredProductId' in d) || validStr(d.preferredProductId, 128))
+        && (!('preferredProductName' in d) || validStr(d.preferredProductName, 120))
+        && validNonNegNum(d.dailyQty)
+        && d.packagingType in ['MILK_POUCH', 'GLASS_BOTTLE']
+        && d.paymentPreference in ['COD', 'ONLINE_UPI']
+        && d.active is bool
+        && (!('notes' in d) || validStr(d.notes, 400))
+        && d.source in ['MANUAL', 'UPLOAD']
+        && validStr(d.createdAt, 64)
+        && validStr(d.updatedAt, 64);
+    }
+
+    // ---- Users (PII isolated) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedOwner(userId) && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().role == 'CUSTOMER';
+      allow update: if isValidId(userId) && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          isVerifiedOwner(userId)
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'address', 'pincode', 'city', 'preferredLang', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---- Role Grants ----
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    match /delivery_partners/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    // ---- Public Catalog & Pricing (no PII) ----
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create, update: if isValidId(productId) && isAdmin() && isValidProduct(incoming());
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    match /product_variants/{variantId} {
+      allow get: if isValidId(variantId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(variantId) && isAdmin();
+    }
+
+    match /product_pricing/{pricingId} {
+      allow get: if isValidId(pricingId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(pricingId) && isAdmin();
+    }
+
+    match /pricing_history/{historyId} {
+      allow get: if isValidId(historyId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(historyId) && isAdmin();
+      allow update, delete: if false; // Immutable history
+    }
+
+    match /packaging_types/{packagingId} {
+      allow get: if isValidId(packagingId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(packagingId) && isAdmin();
+    }
+
+    match /business_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // ---- Inventory ----
+    match /packaging_inventory/{inventoryId} {
+      allow get: if isValidId(inventoryId) && isDeliveryPartner();
+      allow list: if isDeliveryPartner();
+      allow create, update, delete: if isValidId(inventoryId) && isAdmin();
+    }
+
+    match /bottle_inventory/{bottleId} {
+      allow get: if isValidId(bottleId) && isDeliveryPartner();
+      allow list: if isDeliveryPartner();
+      allow create, update, delete: if isValidId(bottleId) && isAdmin();
+    }
+
+    // ---- Bottle Ledger, Returns & Inspections ----
+    match /bottle_ledger/{ledgerId} {
+      allow get: if isValidId(ledgerId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isValidId(ledgerId) && isAdmin();
+    }
+
+    match /bottle_returns/{returnId} {
+      allow get: if isValidId(returnId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(returnId) && isVerified() && isValidBottleReturn(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'REQUESTED'
+        && incoming().refundProcessed == false;
+      allow update: if isValidId(returnId) && isValidBottleReturn(incoming()) && (
+        isAdmin() || (
+          isDeliveryPartner()
+          && existing().refundProcessed == false
+          && incoming().refundProcessed == false
+          && incoming().userId == existing().userId
+          && incoming().status in ['COLLECTED', 'INSPECTION_PENDING', 'DAMAGED']
+          && incoming().diff(existing()).affectedKeys().hasOnly(['collectedQty', 'damagedQty', 'status', 'deliveryPartnerId', 'notes', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(returnId) && isAdmin();
+    }
+
+    match /bottle_inspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isValidId(inspectionId) && isAdmin();
+    }
+
+    // ---- Orders & Order Items ----
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isVerified() && isValidOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().deliveryStatus == 'PLACED'
+        && (
+          (incoming().paymentMethod == 'COD' && incoming().paymentStatus == 'COD_DUE') ||
+          (incoming().paymentMethod in ['ONLINE_UPI', 'RAZORPAY'] && incoming().paymentStatus in ['PENDING', 'FAILED'])
+        );
+      allow update: if isValidId(orderId) && isValidOrder(incoming()) && (
+        isAdmin() || (
+          isDeliveryPartner()
+          && incoming().userId == existing().userId
+          && incoming().finalPayable == existing().finalPayable
+          && incoming().productSubtotal == existing().productSubtotal
+          && incoming().bottleDeposits == existing().bottleDeposits
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'paymentStatus', 'deliveryPartnerId', 'updatedAt'])
+          && (
+            incoming().paymentStatus == existing().paymentStatus ||
+            (existing().paymentMethod == 'COD' && existing().paymentStatus == 'COD_DUE' && incoming().paymentStatus == 'COD_COLLECTED')
+          )
+        )
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /order_items/{itemId} {
+      allow get: if isValidId(itemId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(itemId) && isVerified() && isValidOrderItem(incoming()) && incoming().userId == request.auth.uid;
+      allow update, delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // ---- Subscriptions ----
+    match /subscriptions/{subscriptionId} {
+      allow get: if isValidId(subscriptionId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(subscriptionId) && isVerified() && isValidSubscription(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'ACTIVE';
+      allow update: if isValidId(subscriptionId) && isValidSubscription(incoming()) && (
+        isAdmin() || (
+          isVerifiedOwner(existing().userId)
+          && incoming().userId == existing().userId
+          && incoming().unitSubscriptionPrice == existing().unitSubscriptionPrice
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(subscriptionId) && isAdmin();
+    }
+
+    match /subscription_deliveries/{deliveryId} {
+      allow get: if isValidId(deliveryId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(deliveryId) && (isAdmin() || (isVerified() && incoming().userId == request.auth.uid));
+      allow update: if isValidId(deliveryId) && (isAdmin() || isDeliveryPartner() || (isVerifiedOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['status'])));
+      allow delete: if isValidId(deliveryId) && isAdmin();
+    }
+
+    // ---- Payments, Transactions, Refunds ----
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(paymentId) && isVerified() && isValidPayment(incoming()) && incoming().userId == request.auth.uid
+        && incoming().status in ['PENDING', 'COD_DUE'];
+      allow update, delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /payment_transactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(txId) && isAdmin();
+      allow update, delete: if false; // Immutable
+    }
+
+    match /refunds/{refundId} {
+      allow get: if isValidId(refundId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isValidId(refundId) && isAdmin();
+    }
+
+    // ---- Customer Wallets & Transactions ----
+    match /customer_wallets/{walletId} {
+      allow get: if isValidId(walletId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isValidId(walletId) && isAdmin();
+    }
+
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(txId) && isAdmin();
+      allow update, delete: if false; // Immutable
+    }
+
+    // ---- COD Collections & Reconciliation ----
+    match /cod_collections/{codId} {
+      allow get: if isValidId(codId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(codId) && isVerified() && isValidCodCollection(incoming()) && (
+        isAdmin() || (incoming().userId == request.auth.uid && incoming().status == 'COD_DUE')
+      );
+      allow update: if isValidId(codId) && isValidCodCollection(incoming()) && (
+        isAdmin() || (
+          isDeliveryPartner()
+          && existing().status == 'COD_DUE'
+          && incoming().status == 'COD_COLLECTED'
+          && incoming().amountDue == existing().amountDue
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountCollected', 'deliveryPartnerId', 'deliveryPartnerName', 'receiptNumber', 'collectedAt'])
+        )
+      );
+      allow delete: if isValidId(codId) && isAdmin();
+    }
+
+    // ---- Invoices (Immutable) ----
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(invoiceId) && isVerified() && isValidInvoice(incoming()) && (isAdmin() || incoming().userId == request.auth.uid);
+      allow update: if isValidId(invoiceId) && isAdmin();
+      allow delete: if false;
+    }
+
+    // ---- Audit Logs ----
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin();
+      allow update, delete: if false;
+    }
+
+    // ---- Categories (Public catalog read, Admin write) ----
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // ---- Serviceable Maharashtra PIN Codes ----
+    match /serviceable_pincodes/{pincodeId} {
+      allow get: if isValidId(pincodeId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(pincodeId) && isAdmin();
+    }
+
+    // ---- Coupons & Offers ----
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(couponId) && isAdmin();
+    }
+
+    // ---- Website Banners ----
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(bannerId) && isAdmin();
+    }
+
+    // ---- Staff Roles (Super Admin / Manager / Staff / Delivery Partner) ----
+    match /staff_roles/{roleId} {
+      allow get: if isValidId(roleId) && (isOwner(roleId) || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    // ---- Customer Wishlists (Owner/Admin only) ----
+    match /wishlists/{wishId} {
+      allow get: if isValidId(wishId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(wishId) && isVerified() && incoming().userId == request.auth.uid;
+      allow delete: if isValidId(wishId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow update: if false;
+    }
+
+    // ---- Customer Delivery Addresses (PII Owner/Admin only) ----
+    match /addresses/{addrId} {
+      allow get: if isValidId(addrId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(addrId) && isVerified()
+        && incoming().userId == request.auth.uid
+        && incoming().state == 'Maharashtra';
+      allow update: if isValidId(addrId) && (
+        isAdmin() || (isVerifiedOwner(existing().userId) && incoming().userId == existing().userId && incoming().state == 'Maharashtra')
+      );
+      allow delete: if isValidId(addrId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    // ---- Customer Notifications ----
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(notifId) && isAdmin();
+      allow update: if isValidId(notifId) && (isAdmin() || (isVerifiedOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['read'])));
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    // ---- Admin Managed Regular & Random Customers ----
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(customerId) && isAdmin() && isValidCustomerRecord(incoming());
+      allow delete: if isValidId(customerId) && isAdmin();
+    }
+
+    // ---- Delivery Assignments ----
+    match /delivery_assignments/{assignId} {
+      allow get: if isValidId(assignId) && isDeliveryPartner();
+      allow list: if isDeliveryPartner();
+      allow create, delete: if isValidId(assignId) && isAdmin();
+      allow update: if isValidId(assignId) && isDeliveryPartner();
+    }
+  }
+}

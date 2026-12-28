@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Govardhan Goshala",
+    "slug": "govardhan-goshala",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "in.govardhangoshala.dairy",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#163828"
+      }
+    },
+    "extra": {
+      "region": "Maharashtra, India",
+      "currency": "INR",
+      "timezone": "Asia/Kolkata"
+    }
+  }
+}

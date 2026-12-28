@@ -1,0 +1,6 @@
+{
+  "name": "Govardhan Goshala",
+  "description": "Full B2C Dairy E-commerce, Daily Milk Subscription, Dual Payment (UPI/Razorpay & COD), and Glass Bottle Deposit Management System for Maharashtra.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
