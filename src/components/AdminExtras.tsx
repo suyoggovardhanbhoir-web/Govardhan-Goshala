@@ -1,11 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, Download, Plus, Trash2, Upload, Users } from 'lucide-react';
+import { Calendar, Download, MessageCircle, Plus, Trash2, Upload, Users } from 'lucide-react';
 import {
+  BusinessSettings,
   CategoryRecord,
   CouponRecord,
   CustomerRecord,
   CustomerType,
   LangCode,
+  OrderRecord,
   PackagingCode,
   Product,
   ServiceablePincode,
@@ -15,6 +17,8 @@ import {
 import { DOMBIVLI_VILLAGES, PRESET_PRODUCT_NAMES, UNIT_OPTIONS } from '../lib/defaults';
 import { downloadSafeCsv } from '../lib/exportCsv';
 import { formatCategoryCode, formatINR, formatPackaging, formatPaymentMethod, formatStaffRole, formatStatus, getLocalizedName, tr } from '../lib/i18n';
+import { buildCustomerStatementMessage, buildWhatsAppUrl } from '../lib/whatsapp';
+import { VoiceField } from './VoiceInputButton';
 
 // ---- Product & Category CRUD Panel ----
 export const AdminCatalogPanel: React.FC<{
@@ -114,10 +118,10 @@ export const AdminCatalogPanel: React.FC<{
   return (
     <div className="space-y-8">
       <section className="space-y-4">
-        <h2 className="font-display text-2xl font-semibold text-[#161B18]">
+        <h2 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
           {tr(lang, `उत्पादने व्यवस्थापन (${products.length})`, `उत्पाद प्रबंधन (${products.length})`, `Products CRUD (${products.length})`)}
         </h2>
-        <form onSubmit={handleAddProduct} className="bg-white border border-[#E0D6BC] rounded-xl p-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <form onSubmit={handleAddProduct} className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <select
             value={presetProduct}
             onChange={(e) => {
@@ -134,7 +138,7 @@ export const AdminCatalogPanel: React.FC<{
               }
             }}
             aria-label={tr(lang, 'उत्पादन यादीतून निवडा', 'उत्पाद सूची से चुनें', 'Select Preset Product')}
-            className="col-span-2 px-3 py-2 border border-[#D4CBB4] rounded-lg bg-[#FBF8F0] font-medium"
+            className="col-span-2 px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-[#FBF8F0] dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] font-medium"
           >
             <option value="CUSTOM">{tr(lang, 'उत्पादन निवडा (किंवा स्वतःचे नाव लिहा)', 'उत्पाद चुनें (या नया लिखें)', 'Select Product (or Custom)')}</option>
             {PRESET_PRODUCT_NAMES.map((p) => (
@@ -143,9 +147,13 @@ export const AdminCatalogPanel: React.FC<{
               </option>
             ))}
           </select>
-          <input value={nameMr} onChange={(e) => setNameMr(e.target.value)} placeholder={tr(lang, 'उत्पादनाचे नाव (मराठी)', 'उत्पाद नाम (मराठी / हिंदी)', 'Name (Marathi)')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg" />
-          <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} placeholder={tr(lang, 'नाव (English ऐच्छिक)', 'नाम (English वैकल्पिक)', 'Product Name (English)')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg" />
-          <select value={category} onChange={(e) => setCategory(e.target.value as Product['category'])} className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white">
+          <VoiceField lang={lang} value={nameMr} onChangeText={setNameMr} mode="replace">
+            <input value={nameMr} onChange={(e) => setNameMr(e.target.value)} placeholder={tr(lang, 'उत्पादनाचे नाव (मराठी)', 'उत्पाद नाम (मराठी / हिंदी)', 'Name (Marathi)')} required className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg" />
+          </VoiceField>
+          <VoiceField lang={lang} value={nameEn} onChangeText={setNameEn} mode="replace">
+            <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} placeholder={tr(lang, 'नाव (English ऐच्छिक)', 'नाम (English वैकल्पिक)', 'Product Name (English)')} className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg" />
+          </VoiceField>
+          <select value={category} onChange={(e) => setCategory(e.target.value as Product['category'])} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]">
             <option value="MILK">{formatCategoryCode('MILK', lang)}</option>
             <option value="GHEE">{formatCategoryCode('GHEE', lang)}</option>
             <option value="CURD">{formatCategoryCode('CURD', lang)}</option>
@@ -157,7 +165,7 @@ export const AdminCatalogPanel: React.FC<{
             value={variantLabel}
             onChange={(e) => setVariantLabel(e.target.value)}
             aria-label={tr(lang, 'एकक निवडा', 'इकाई चुनें', 'Select Unit')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
           >
             {UNIT_OPTIONS.map((u) => (
               <option key={u.value} value={u.value}>
@@ -165,17 +173,17 @@ export const AdminCatalogPanel: React.FC<{
               </option>
             ))}
           </select>
-          <input type="number" value={oneTimePrice} onChange={(e) => setOneTimePrice(Number(e.target.value))} placeholder={tr(lang, 'एकदा दर ₹', 'एकमुश्त दर ₹', 'One Time ₹')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono" />
-          <input type="number" value={subscriptionPrice} onChange={(e) => setSubscriptionPrice(Number(e.target.value))} placeholder={tr(lang, 'सबस्क्रिप्शन दर ₹', 'सब्सक्रिप्शन दर ₹', 'Sub ₹')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono" />
-          <input type="number" value={stockQty} onChange={(e) => setStockQty(Number(e.target.value))} placeholder={tr(lang, 'साठा', 'स्टॉक', 'Stock Qty')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono" />
-          <button type="submit" className="inline-flex items-center justify-center gap-1.5 bg-[#163828] text-white rounded-lg font-medium cursor-pointer">
+          <input type="number" value={oneTimePrice} onChange={(e) => setOneTimePrice(Number(e.target.value))} placeholder={tr(lang, 'एकदा दर ₹', 'एकमुश्त दर ₹', 'One Time ₹')} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono" />
+          <input type="number" value={subscriptionPrice} onChange={(e) => setSubscriptionPrice(Number(e.target.value))} placeholder={tr(lang, 'सबस्क्रिप्शन दर ₹', 'सब्सक्रिप्शन दर ₹', 'Sub ₹')} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono" />
+          <input type="number" value={stockQty} onChange={(e) => setStockQty(Number(e.target.value))} placeholder={tr(lang, 'साठा', 'स्टॉक', 'Stock Qty')} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono" />
+          <button type="submit" className="inline-flex items-center justify-center gap-1.5 bg-[#163828] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white rounded-lg font-medium py-2 cursor-pointer">
             <Plus className="w-3.5 h-3.5" /> {tr(lang, 'उत्पादन जोडा', 'उत्पाद जोड़ें', 'Add Product')}
           </button>
         </form>
 
-        <div className="overflow-x-auto bg-white border border-[#E0D6BC] rounded-xl">
+        <div className="overflow-x-auto bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#FBF8F0] border-b border-[#E0D6BC] text-[#4A544E]">
+            <thead className="bg-[#FBF8F0] dark:bg-[#1B2D24] border-b border-[#E0D6BC] dark:border-[#24382E] text-[#4A544E] dark:text-[#B2BDB7]">
               <tr>
                 <th className="py-2.5 px-4">{tr(lang, 'उत्पादन', 'उत्पाद', 'Product')}</th>
                 <th className="py-2.5 px-4">{tr(lang, 'कॅटेगरी', 'श्रेणी', 'Category')}</th>
@@ -184,20 +192,20 @@ export const AdminCatalogPanel: React.FC<{
                 <th className="py-2.5 px-4 text-right">{tr(lang, 'हटवा', 'हटाएं', 'Delete')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EFECE2]">
+            <tbody className="divide-y divide-[#EFECE2] dark:divide-[#1E2F26]">
               {products.map((p) => (
                 <tr key={p.id}>
-                  <td className="py-2.5 px-4 font-medium">{(lang === 'mr' ? p.nameMr : lang === 'hi' ? p.nameHi : p.nameEn) || p.nameEn} · {p.variantLabel}</td>
-                  <td className="py-2.5 px-4">{formatCategoryCode(p.category, lang)}</td>
-                  <td className="py-2.5 px-4 text-right font-mono">{formatINR(p.oneTimePrice)} / {formatINR(p.subscriptionPrice)}</td>
-                  <td className="py-2.5 px-4 text-right font-mono">{p.stockQty}</td>
+                  <td className="py-2.5 px-4 font-medium text-[#161B18] dark:text-[#F0EDE4]">{(lang === 'mr' ? p.nameMr : lang === 'hi' ? p.nameHi : p.nameEn) || p.nameEn} · {p.variantLabel}</td>
+                  <td className="py-2.5 px-4 text-[#4A544E] dark:text-[#B2BDB7]">{formatCategoryCode(p.category, lang)}</td>
+                  <td className="py-2.5 px-4 text-right font-mono text-[#161B18] dark:text-[#F0EDE4]">{formatINR(p.oneTimePrice)} / {formatINR(p.subscriptionPrice)}</td>
+                  <td className="py-2.5 px-4 text-right font-mono text-[#161B18] dark:text-[#F0EDE4]">{p.stockQty}</td>
                   <td className="py-2.5 px-4 text-right">
                     <button
                       onClick={async () => {
                         await onDeleteProduct(p.id);
                         onFlash(tr(lang, `${p.nameMr || p.nameEn} हटवले.`, `${p.nameHi || p.nameEn} हटाया गया।`, `Deleted ${p.nameEn}`));
                       }}
-                      className="text-[#991B1B] p-1 cursor-pointer"
+                      className="text-[#991B1B] dark:text-[#FCA5A5] p-1 cursor-pointer"
                       aria-label={tr(lang, `${p.nameMr || p.nameEn} हटवा`, `${p.nameHi || p.nameEn} हटाएं`, `Delete ${p.nameEn}`)}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -211,25 +219,29 @@ export const AdminCatalogPanel: React.FC<{
       </section>
 
       <section className="space-y-4">
-        <h2 className="font-display text-xl font-semibold text-[#161B18]">
+        <h2 className="font-display text-xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
           {tr(lang, `संपादनयोग्य कॅटेगरीज (${categories.length})`, `संपादन योग्य श्रेणियाँ (${categories.length})`, `Editable Categories (${categories.length})`)}
         </h2>
         <form onSubmit={handleAddCat} className="flex flex-wrap gap-2 text-xs">
-          <input value={catNameMr} onChange={(e) => setCatNameMr(e.target.value)} placeholder={tr(lang, 'कॅटेगरी नाव (मराठी)', 'श्रेणी नाम (हिंदी)', 'Name (Marathi)')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white" />
-          <input value={catNameEn} onChange={(e) => setCatNameEn(e.target.value)} placeholder={tr(lang, 'नाव (English ऐच्छिक)', 'नाम (English वैकल्पिक)', 'Category Name (EN)')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white" />
-          <input value={catSlug} onChange={(e) => setCatSlug(e.target.value)} placeholder={tr(lang, 'कोड (उदा. SWEETS)', 'कोड (जैसे SWEETS)', 'Slug (e.g. SWEETS)')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white font-mono" />
-          <button type="submit" className="px-4 py-2 bg-[#163828] text-white rounded-lg cursor-pointer">
+          <VoiceField lang={lang} value={catNameMr} onChangeText={setCatNameMr} mode="replace" className="min-w-[180px] flex-1 sm:flex-initial">
+            <input value={catNameMr} onChange={(e) => setCatNameMr(e.target.value)} placeholder={tr(lang, 'कॅटेगरी नाव (मराठी)', 'श्रेणी नाम (हिंदी)', 'Name (Marathi)')} required className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]" />
+          </VoiceField>
+          <VoiceField lang={lang} value={catNameEn} onChangeText={setCatNameEn} mode="replace" className="min-w-[180px] flex-1 sm:flex-initial">
+            <input value={catNameEn} onChange={(e) => setCatNameEn(e.target.value)} placeholder={tr(lang, 'नाव (English ऐच्छिक)', 'नाम (English वैकल्पिक)', 'Category Name (EN)')} className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]" />
+          </VoiceField>
+          <input value={catSlug} onChange={(e) => setCatSlug(e.target.value)} placeholder={tr(lang, 'कोड (उदा. SWEETS)', 'कोड (जैसे SWEETS)', 'Slug (e.g. SWEETS)')} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] font-mono" />
+          <button type="submit" className="px-4 py-2 bg-[#163828] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white rounded-lg cursor-pointer">
             {tr(lang, 'कॅटेगरी जोडा', 'श्रेणी जोड़ें', 'Add Category')}
           </button>
         </form>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           {categories.map((c) => (
-            <div key={c.id} className="p-3 bg-white border border-[#E0D6BC] rounded-lg flex items-center justify-between">
+            <div key={c.id} className="p-3 bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-lg flex items-center justify-between">
               <div>
-                <p className="font-semibold text-[#161B18]">{(lang === 'mr' ? c.nameMr : lang === 'hi' ? c.nameHi : c.nameEn) || c.nameEn}</p>
-                <p className="text-[#6A746E] font-mono">{c.slug}</p>
+                <p className="font-semibold text-[#161B18] dark:text-[#F0EDE4]">{(lang === 'mr' ? c.nameMr : lang === 'hi' ? c.nameHi : c.nameEn) || c.nameEn}</p>
+                <p className="text-[#6A746E] dark:text-[#8A9991] font-mono">{c.slug}</p>
               </div>
-              <button onClick={() => onDeleteCategory(c.id)} className="text-[#991B1B] cursor-pointer">
+              <button onClick={() => onDeleteCategory(c.id)} className="text-[#991B1B] dark:text-[#FCA5A5] cursor-pointer">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -264,7 +276,7 @@ export const AdminServiceabilityPanel: React.FC<{
   return (
     <div className="space-y-8">
       <section className="space-y-4">
-        <h2 className="font-display text-2xl font-semibold text-[#161B18]">
+        <h2 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
           {tr(lang, 'महाराष्ट्र सेवायोग्य पिनकोड', 'महाराष्ट्र सेवा पिनकोड', 'Maharashtra Serviceable PIN Codes')}
         </h2>
         <form
@@ -284,22 +296,22 @@ export const AdminServiceabilityPanel: React.FC<{
             setPin(''); setCity(''); setDistrict('');
             onFlash(tr(lang, 'महाराष्ट्र पिनकोड सुरू केला.', 'महाराष्ट्र पिनकोड सक्रिय किया गया।', 'Maharashtra PIN code enabled.'));
           }}
-          className="flex flex-wrap gap-2 text-xs bg-white border border-[#E0D6BC] p-4 rounded-xl"
+          className="flex flex-wrap gap-2 text-xs bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] p-4 rounded-xl"
         >
-          <input value={pin} onChange={(e) => setPin(e.target.value)} maxLength={6} placeholder={tr(lang, 'पिनकोड (उदा. 421306)', 'पिनकोड (जैसे 421306)', 'PIN (e.g. 421306)')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono w-40" />
-          <input value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr(lang, 'शहर', 'शहर', 'City')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg" />
-          <input value={district} onChange={(e) => setDistrict(e.target.value)} placeholder={tr(lang, 'जिल्हा', 'ज़िला', 'District')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg" />
-          <label className="flex items-center gap-1.5 px-2">
+          <input value={pin} onChange={(e) => setPin(e.target.value)} maxLength={6} placeholder={tr(lang, 'पिनकोड (उदा. 421306)', 'पिनकोड (जैसे 421306)', 'PIN (e.g. 421306)')} required className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono w-40" />
+          <input value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr(lang, 'शहर', 'शहर', 'City')} required className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg" />
+          <input value={district} onChange={(e) => setDistrict(e.target.value)} placeholder={tr(lang, 'जिल्हा', 'ज़िला', 'District')} required className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg" />
+          <label className="flex items-center gap-1.5 px-2 text-[#161B18] dark:text-[#F0EDE4]">
             <input type="checkbox" checked={morning} onChange={(e) => setMorning(e.target.checked)} className="accent-[#163828]" />
             {tr(lang, 'सकाळची दूध डिलिव्हरी', 'सुबह दूध मार्ग', 'Morning Milk Route')}
           </label>
-          <button type="submit" className="px-4 py-2 bg-[#163828] text-white rounded-lg cursor-pointer">
+          <button type="submit" className="px-4 py-2 bg-[#163828] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white rounded-lg cursor-pointer">
             {tr(lang, 'पिनकोड जोडा', 'पिन जोड़ें', 'Add PIN')}
           </button>
         </form>
-        <div className="overflow-x-auto bg-white border border-[#E0D6BC] rounded-xl">
+        <div className="overflow-x-auto bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#FBF8F0] border-b border-[#E0D6BC]">
+            <thead className="bg-[#FBF8F0] dark:bg-[#1B2D24] border-b border-[#E0D6BC] dark:border-[#24382E] text-[#4A544E] dark:text-[#B2BDB7]">
               <tr>
                 <th className="py-2.5 px-4">{tr(lang, 'पिनकोड', 'पिनकोड', 'PIN')}</th>
                 <th className="py-2.5 px-4">{tr(lang, 'शहर / जिल्हा', 'शहर / ज़िला', 'City / District')}</th>
@@ -308,15 +320,15 @@ export const AdminServiceabilityPanel: React.FC<{
                 <th className="py-2.5 px-4 text-right">{tr(lang, 'काढा', 'हटाएं', 'Remove')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EFECE2]">
+            <tbody className="divide-y divide-[#EFECE2] dark:divide-[#1E2F26]">
               {pincodes.map((p) => (
                 <tr key={p.id}>
-                  <td className="py-2.5 px-4 font-mono font-semibold">{p.pincode}</td>
-                  <td className="py-2.5 px-4">{p.city}, {p.district}</td>
-                  <td className="py-2.5 px-4">{tr(lang, 'महाराष्ट्र', 'महाराष्ट्र', p.state)}</td>
-                  <td className="py-2.5 px-4">{p.morningDelivery ? tr(lang, 'होय', 'हाँ', 'Yes') : tr(lang, 'नाही', 'नहीं', 'No')}</td>
+                  <td className="py-2.5 px-4 font-mono font-semibold text-[#161B18] dark:text-[#F0EDE4]">{p.pincode}</td>
+                  <td className="py-2.5 px-4 text-[#161B18] dark:text-[#F0EDE4]">{p.city}, {p.district}</td>
+                  <td className="py-2.5 px-4 text-[#4A544E] dark:text-[#B2BDB7]">{tr(lang, 'महाराष्ट्र', 'महाराष्ट्र', p.state)}</td>
+                  <td className="py-2.5 px-4 text-[#4A544E] dark:text-[#B2BDB7]">{p.morningDelivery ? tr(lang, 'होय', 'हाँ', 'Yes') : tr(lang, 'नाही', 'नहीं', 'No')}</td>
                   <td className="py-2.5 px-4 text-right">
-                    <button onClick={() => onDeletePincode(p.id)} className="text-[#991B1B] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => onDeletePincode(p.id)} className="text-[#991B1B] dark:text-[#FCA5A5] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                   </td>
                 </tr>
               ))}
@@ -326,7 +338,7 @@ export const AdminServiceabilityPanel: React.FC<{
       </section>
 
       <section className="space-y-4">
-        <h2 className="font-display text-xl font-semibold text-[#161B18]">
+        <h2 className="font-display text-xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
           {tr(lang, 'ऑफर्स आणि कूपन्स', 'ऑफर और कूपन', 'Offers & Coupons')}
         </h2>
         <form
@@ -345,27 +357,27 @@ export const AdminServiceabilityPanel: React.FC<{
             setCpnCode('');
             onFlash(tr(lang, 'कूपन जतन केले.', 'कूपन सहेजा गया।', 'Coupon saved.'));
           }}
-          className="flex flex-wrap gap-2 text-xs bg-white border border-[#E0D6BC] p-4 rounded-xl"
+          className="flex flex-wrap gap-2 text-xs bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] p-4 rounded-xl"
         >
-          <input value={cpnCode} onChange={(e) => setCpnCode(e.target.value)} placeholder={tr(lang, 'कोड (उदा. KRISHNA10)', 'कोड (जैसे KRISHNA10)', 'CODE (e.g. KRISHNA10)')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono uppercase" />
-          <select value={cpnType} onChange={(e) => setCpnType(e.target.value as 'PERCENT' | 'FLAT')} className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white">
+          <input value={cpnCode} onChange={(e) => setCpnCode(e.target.value)} placeholder={tr(lang, 'कोड (उदा. KRISHNA10)', 'कोड (जैसे KRISHNA10)', 'CODE (e.g. KRISHNA10)')} required className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono uppercase" />
+          <select value={cpnType} onChange={(e) => setCpnType(e.target.value as 'PERCENT' | 'FLAT')} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]">
             <option value="PERCENT">{tr(lang, 'टक्के (%)', 'प्रतिशत (%)', 'Percent (%)')}</option>
             <option value="FLAT">{tr(lang, 'निश्चित (₹)', 'फ्लैट (₹)', 'Flat (₹)')}</option>
           </select>
-          <input type="number" value={cpnVal} onChange={(e) => setCpnVal(Number(e.target.value))} placeholder={tr(lang, 'मूल्य', 'मान', 'Value')} className="w-24 px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono" />
-          <input type="number" value={cpnMin} onChange={(e) => setCpnMin(Number(e.target.value))} placeholder={tr(lang, 'किमान ₹', 'न्यूनतम ₹', 'Min ₹')} className="w-28 px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono" />
-          <button type="submit" className="px-4 py-2 bg-[#163828] text-white rounded-lg cursor-pointer">
+          <input type="number" value={cpnVal} onChange={(e) => setCpnVal(Number(e.target.value))} placeholder={tr(lang, 'मूल्य', 'मान', 'Value')} className="w-24 px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono" />
+          <input type="number" value={cpnMin} onChange={(e) => setCpnMin(Number(e.target.value))} placeholder={tr(lang, 'किमान ₹', 'न्यूनतम ₹', 'Min ₹')} className="w-28 px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono" />
+          <button type="submit" className="px-4 py-2 bg-[#163828] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white rounded-lg cursor-pointer">
             {tr(lang, 'कूपन जतन करा', 'कूपन सहेजें', 'Save Coupon')}
           </button>
         </form>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           {coupons.map((c) => (
-            <div key={c.id} className="p-3 bg-white border border-[#E0D6BC] rounded-lg flex items-center justify-between">
+            <div key={c.id} className="p-3 bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-lg flex items-center justify-between">
               <div>
-                <p className="font-mono font-semibold text-[#163828]">{c.code}</p>
-                <p className="text-[#4A544E]">{c.description}</p>
+                <p className="font-mono font-semibold text-[#163828] dark:text-[#8FD8B0]">{c.code}</p>
+                <p className="text-[#4A544E] dark:text-[#B2BDB7]">{c.description}</p>
               </div>
-              <button onClick={() => onDeleteCoupon(c.id)} className="text-[#991B1B] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+              <button onClick={() => onDeleteCoupon(c.id)} className="text-[#991B1B] dark:text-[#FCA5A5] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
             </div>
           ))}
         </div>
@@ -393,10 +405,10 @@ export const AdminSchedulerAndStaffPanel: React.FC<{
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-2xl font-semibold text-[#161B18]">
+            <h2 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
               {tr(lang, 'दैनंदिन सबस्क्रिप्शन टास्क जनरेटर', 'दैनिक सब्सक्रिप्शन टास्क जनरेटर', 'Daily Subscription Task Generator')}
             </h2>
-            <p className="text-xs text-[#6A746E]">
+            <p className="text-xs text-[#6A746E] dark:text-[#8A9991]">
               {tr(
                 lang,
                 'सक्रिय सबस्क्रिप्शन व तारखेनुसार अद्वितीय डिलिव्हरी कामे तयार करते — थांबवलेल्या/रद्द योजना व सुट्ट्या आपोआप वगळल्या जातात.',
@@ -406,7 +418,7 @@ export const AdminSchedulerAndStaffPanel: React.FC<{
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <input type="date" value={dateIso} onChange={(e) => setDateIso(e.target.value)} className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white text-xs font-mono" />
+            <input type="date" value={dateIso} onChange={(e) => setDateIso(e.target.value)} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] text-xs font-mono" />
             <button
               onClick={async () => {
                 const count = await onGenerateTasks(dateIso);
@@ -419,21 +431,21 @@ export const AdminSchedulerAndStaffPanel: React.FC<{
                   )
                 );
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#163828] text-white text-xs font-medium rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#163828] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white text-xs font-medium rounded-lg cursor-pointer"
             >
               <Calendar className="w-3.5 h-3.5" /> {tr(lang, 'डिलिव्हरी तयार करा', 'डिलीवरी बनाएं', 'Generate Deliveries')}
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto bg-white border border-[#E0D6BC] rounded-xl">
+        <div className="overflow-x-auto bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
           {dailyTasks.length === 0 ? (
-            <p className="p-5 text-xs text-[#6A746E]">
+            <p className="p-5 text-xs text-[#6A746E] dark:text-[#8A9991]">
               {tr(lang, `${dateIso} साठी अद्याप कोणतेही टास्क तयार केलेले नाहीत.`, `${dateIso} के लिए अभी कोई कार्य नहीं है।`, `No subscription tasks generated for ${dateIso} yet.`)}
             </p>
           ) : (
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#FBF8F0] border-b border-[#E0D6BC]">
+              <thead className="bg-[#FBF8F0] dark:bg-[#1B2D24] border-b border-[#E0D6BC] dark:border-[#24382E] text-[#4A544E] dark:text-[#B2BDB7]">
                 <tr>
                   <th className="py-2.5 px-4">{tr(lang, 'तारीख', 'तिथि', 'Date')}</th>
                   <th className="py-2.5 px-4">{tr(lang, 'ग्राहक', 'ग्राहक', 'Customer')}</th>
@@ -442,14 +454,14 @@ export const AdminSchedulerAndStaffPanel: React.FC<{
                   <th className="py-2.5 px-4">{tr(lang, 'स्थिती', 'स्थिति', 'Status')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFECE2]">
+              <tbody className="divide-y divide-[#EFECE2] dark:divide-[#1E2F26]">
                 {dailyTasks.map((t) => (
                   <tr key={t.id}>
-                    <td className="py-2.5 px-4 font-mono">{t.deliveryDate}</td>
-                    <td className="py-2.5 px-4 font-medium">{t.customerName}</td>
-                    <td className="py-2.5 px-4">{t.productName} × {t.quantity}</td>
-                    <td className="py-2.5 px-4">{formatPackaging(t.packagingType, lang)}</td>
-                    <td className="py-2.5 px-4 text-[#163828] font-medium">{formatStatus(t.status, lang)}</td>
+                    <td className="py-2.5 px-4 font-mono text-[#161B18] dark:text-[#F0EDE4]">{t.deliveryDate}</td>
+                    <td className="py-2.5 px-4 font-medium text-[#161B18] dark:text-[#F0EDE4]">{t.customerName}</td>
+                    <td className="py-2.5 px-4 text-[#4A544E] dark:text-[#B2BDB7]">{t.productName} × {t.quantity}</td>
+                    <td className="py-2.5 px-4 text-[#4A544E] dark:text-[#B2BDB7]">{formatPackaging(t.packagingType, lang)}</td>
+                    <td className="py-2.5 px-4 text-[#163828] dark:text-[#8FD8B0] font-medium">{formatStatus(t.status, lang)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -459,7 +471,7 @@ export const AdminSchedulerAndStaffPanel: React.FC<{
       </section>
 
       <section className="space-y-4">
-        <h2 className="font-display text-xl font-semibold text-[#161B18]">
+        <h2 className="font-display text-xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
           {tr(lang, 'स्टाफ आणि डिलिव्हरी पार्टनर भूमिका', 'स्टाफ और डिलीवरी पार्टनर भूमिकाएँ', 'Role-Based Staff & Delivery Partners')}
         </h2>
         <form
@@ -477,27 +489,27 @@ export const AdminSchedulerAndStaffPanel: React.FC<{
             setStaffEmail(''); setStaffName('');
             onFlash(tr(lang, 'भूमिका जतन केली.', 'भूमिका सहेजी गई।', 'Role record saved.'));
           }}
-          className="flex flex-wrap gap-2 text-xs bg-white border border-[#E0D6BC] p-4 rounded-xl"
+          className="flex flex-wrap gap-2 text-xs bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] p-4 rounded-xl"
         >
-          <input value={staffName} onChange={(e) => setStaffName(e.target.value)} placeholder={tr(lang, 'कर्मचाऱ्याचे नाव', 'कर्मचारी का नाम', 'Staff Name')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg" />
-          <input type="email" value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} placeholder={tr(lang, 'Google ईमेल', 'Google ईमेल', 'Google Email')} required className="px-3 py-2 border border-[#D4CBB4] rounded-lg" />
-          <select value={staffRole} onChange={(e) => setStaffRole(e.target.value as StaffRoleRecord['role'])} className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white">
+          <input value={staffName} onChange={(e) => setStaffName(e.target.value)} placeholder={tr(lang, 'कर्मचाऱ्याचे नाव', 'कर्मचारी का नाम', 'Staff Name')} required className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg" />
+          <input type="email" value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} placeholder={tr(lang, 'Google ईमेल', 'Google ईमेल', 'Google Email')} required className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg" />
+          <select value={staffRole} onChange={(e) => setStaffRole(e.target.value as StaffRoleRecord['role'])} className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]">
             <option value="SUPER_ADMIN">{formatStaffRole('SUPER_ADMIN', lang)}</option>
             <option value="MANAGER">{formatStaffRole('MANAGER', lang)}</option>
             <option value="STAFF">{formatStaffRole('STAFF', lang)}</option>
             <option value="DELIVERY_PARTNER">{formatStaffRole('DELIVERY_PARTNER', lang)}</option>
           </select>
-          <button type="submit" className="px-4 py-2 bg-[#163828] text-white rounded-lg cursor-pointer">
+          <button type="submit" className="px-4 py-2 bg-[#163828] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white rounded-lg cursor-pointer">
             {tr(lang, 'भूमिका नेमा', 'भूमिका सौंपें', 'Assign Role')}
           </button>
         </form>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
           {staffRoles.map((s) => (
-            <div key={s.id} className="p-3 bg-white border border-[#E0D6BC] rounded-lg">
-              <p className="font-semibold text-[#161B18]">{s.name}</p>
-              <p className="text-[#4A544E] font-mono">{s.email}</p>
-              <p className="text-[#163828] font-medium mt-1">{formatStaffRole(s.role, lang)}</p>
+            <div key={s.id} className="p-3 bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-lg">
+              <p className="font-semibold text-[#161B18] dark:text-[#F0EDE4]">{s.name}</p>
+              <p className="text-[#4A544E] dark:text-[#B2BDB7] font-mono">{s.email}</p>
+              <p className="text-[#163828] dark:text-[#8FD8B0] font-medium mt-1">{formatStaffRole(s.role, lang)}</p>
             </div>
           ))}
         </div>
@@ -636,7 +648,9 @@ function parseCustomersCsvText(text: string, products: Product[]): DraftImportCu
 export const AdminCustomersPanel: React.FC<{
   lang: LangCode;
   customers: CustomerRecord[];
+  orders: OrderRecord[];
   products: Product[];
+  settings: BusinessSettings;
   onSaveCustomer: (customer: CustomerRecord) => Promise<void>;
   onBulkImportCustomers: (rows: DraftImportCustomer[]) => Promise<number>;
   onDeleteCustomer: (id: string) => Promise<void>;
@@ -644,7 +658,9 @@ export const AdminCustomersPanel: React.FC<{
 }> = ({
   lang,
   customers,
+  orders,
   products,
+  settings,
   onSaveCustomer,
   onBulkImportCustomers,
   onDeleteCustomer,
@@ -815,11 +831,11 @@ export const AdminCustomersPanel: React.FC<{
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-semibold text-[#161B18] flex items-center gap-2">
-            <Users className="w-6 h-6 text-[#163828]" />
+          <h1 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4] flex items-center gap-2">
+            <Users className="w-6 h-6 text-[#163828] dark:text-[#8FD8B0]" />
             {tr(lang, 'ग्राहक व्यवस्थापन (नियमित आणि रँडम)', 'ग्राहक प्रबंधन (नियमित और रैंडम)', 'Customer Management (Regular & Random)')}
           </h1>
-          <p className="text-xs text-[#6A746E] mt-1">
+          <p className="text-xs text-[#6A746E] dark:text-[#8A9991] mt-1">
             {tr(
               lang,
               'डोंबिवली व आजूबाजूच्या गावांतील नियमित व कधीतरी येणारे ग्राहक जोडा किंवा CSV यादी थेट अपलोड करा.',
@@ -831,40 +847,40 @@ export const AdminCustomersPanel: React.FC<{
         <button
           type="button"
           onClick={handleExportCustomers}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-white border border-[#D4CBB4] rounded-lg hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-white dark:bg-[#14211B] border border-[#D4CBB4] dark:border-[#2A3F34] text-[#161B18] dark:text-[#F0EDE4] rounded-lg hover:bg-[#F3F1EC] dark:hover:bg-[#1B2D24] cursor-pointer whitespace-nowrap"
         >
           <Download className="w-3.5 h-3.5" /> {tr(lang, 'ग्राहक यादी CSV डाउनलोड', 'ग्राहक सूची CSV डाउनलोड', 'Export Customers CSV')}
         </button>
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white border border-[#E0D6BC] rounded-xl p-4">
-          <p className="text-xs text-[#6A746E]">{tr(lang, 'एकूण ग्राहक', 'कुल ग्राहक', 'Total Customers')}</p>
-          <p className="font-mono text-2xl font-semibold tabular-nums text-[#161B18] mt-1">{customers.length}</p>
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        <div className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-3.5 sm:p-4">
+          <p className="text-[11px] sm:text-xs text-[#6A746E] dark:text-[#8A9991]">{tr(lang, 'एकूण ग्राहक', 'कुल ग्राहक', 'Total Customers')}</p>
+          <p className="font-mono text-xl sm:text-2xl font-semibold tabular-nums text-[#161B18] dark:text-[#F0EDE4] mt-1">{customers.length}</p>
         </div>
-        <div className="bg-white border border-[#E0D6BC] rounded-xl p-4">
-          <p className="text-xs text-[#166534]">{tr(lang, 'नियमित ग्राहक (Regular)', 'नियमित ग्राहक', 'Regular Customers')}</p>
-          <p className="font-mono text-2xl font-semibold tabular-nums text-[#166534] mt-1">{regularCount}</p>
+        <div className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-3.5 sm:p-4">
+          <p className="text-[11px] sm:text-xs text-[#166534] dark:text-[#8FD8B0]">{tr(lang, 'नियमित ग्राहक (Regular)', 'नियमित ग्राहक', 'Regular Customers')}</p>
+          <p className="font-mono text-xl sm:text-2xl font-semibold tabular-nums text-[#166534] dark:text-[#8FD8B0] mt-1">{regularCount}</p>
         </div>
-        <div className="bg-white border border-[#E0D6BC] rounded-xl p-4">
-          <p className="text-xs text-[#92400E]">{tr(lang, 'कधीतरी येणारे / रँडम', 'कभी-कभार / रैंडम', 'Random / Walk-in')}</p>
-          <p className="font-mono text-2xl font-semibold tabular-nums text-[#92400E] mt-1">{randomCount}</p>
+        <div className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-3.5 sm:p-4">
+          <p className="text-[11px] sm:text-xs text-[#92400E] dark:text-[#E8C56C]">{tr(lang, 'कधीतरी येणारे / रँडम', 'कभी-कभार / रैंडम', 'Random / Walk-in')}</p>
+          <p className="font-mono text-xl sm:text-2xl font-semibold tabular-nums text-[#92400E] dark:text-[#E8C56C] mt-1">{randomCount}</p>
         </div>
       </div>
 
       {/* Add Single Customer Form */}
-      <form onSubmit={handleAddCustomer} className="bg-white border border-[#E0D6BC] rounded-xl p-5 space-y-4 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE2] pb-3">
-          <h2 className="text-sm font-semibold text-[#161B18]">
+      <form onSubmit={handleAddCustomer} className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-5 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE2] dark:border-[#1E2F26] pb-3">
+          <h2 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
             {tr(lang, 'नवीन ग्राहक जोडा', 'नया ग्राहक जोड़ें', 'Add New Customer')}
           </h2>
-          <div className="inline-flex p-1 bg-[#F5F1E6] rounded-lg gap-1">
+          <div className="inline-flex p-1 bg-[#F5F1E6] dark:bg-[#0F1A14] rounded-lg gap-1">
             <button
               type="button"
               onClick={() => setCustomerType('REGULAR')}
               className={`px-3 py-1.5 rounded-md font-medium cursor-pointer whitespace-nowrap ${
-                customerType === 'REGULAR' ? 'bg-[#163828] text-white' : 'text-[#4A544E]'
+                customerType === 'REGULAR' ? 'bg-[#163828] dark:bg-[#23543D] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7]'
               }`}
             >
               {tr(lang, 'नियमित ग्राहक (Regular)', 'नियमित ग्राहक', 'Regular')}
@@ -873,7 +889,7 @@ export const AdminCustomersPanel: React.FC<{
               type="button"
               onClick={() => setCustomerType('RANDOM')}
               className={`px-3 py-1.5 rounded-md font-medium cursor-pointer whitespace-nowrap ${
-                customerType === 'RANDOM' ? 'bg-[#92400E] text-white' : 'text-[#4A544E]'
+                customerType === 'RANDOM' ? 'bg-[#92400E] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7]'
               }`}
             >
               {tr(lang, 'रँडम / कधीतरी येणारे', 'रैंडम / कभी-कभार', 'Random')}
@@ -882,19 +898,23 @@ export const AdminCustomersPanel: React.FC<{
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={tr(lang, 'ग्राहकाचे नाव *', 'ग्राहक का नाम *', 'Customer Name *')}
-            required
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg"
-          />
-          <input
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder={tr(lang, 'मोबाईल नंबर', 'मोबाइल नंबर', 'Mobile Number')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono"
-          />
+          <VoiceField lang={lang} value={name} onChangeText={setName} mode="replace">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={tr(lang, 'ग्राहकाचे नाव *', 'ग्राहक का नाम *', 'Customer Name *')}
+              required
+              className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+            />
+          </VoiceField>
+          <VoiceField lang={lang} value={phone} onChangeText={(v) => setPhone(v.replace(/[^\d+]/g, ''))} mode="replace">
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder={tr(lang, 'मोबाईल नंबर', 'मोबाइल नंबर', 'Mobile Number')}
+              className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
+            />
+          </VoiceField>
           <select
             value={villageId}
             onChange={(e) => {
@@ -904,7 +924,7 @@ export const AdminCustomersPanel: React.FC<{
               if (found?.pincode) setPincode(found.pincode);
             }}
             aria-label={tr(lang, 'डोंबिवली परिसरातील गाव निवडा', 'डोंबिवली क्षेत्र का गांव चुनें', 'Select Village')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
           >
             {DOMBIVLI_VILLAGES.map((v) => (
               <option key={v.id} value={v.id}>
@@ -916,14 +936,16 @@ export const AdminCustomersPanel: React.FC<{
             value={pincode}
             onChange={(e) => setPincode(e.target.value)}
             placeholder={tr(lang, 'पिनकोड', 'पिनकोड', 'PIN Code')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
           />
-          <input
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder={tr(lang, 'पूर्ण पत्ता (सोसायटी / फ्लॅट)', 'पूरा पता (सोसायटी / फ्लैट)', 'Full Address (Society / Flat)')}
-            className="sm:col-span-2 px-3 py-2 border border-[#D4CBB4] rounded-lg"
-          />
+          <VoiceField lang={lang} value={address} onChangeText={setAddress} className="sm:col-span-2">
+            <input
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder={tr(lang, 'पूर्ण पत्ता (सोसायटी / फ्लॅट)', 'पूरा पता (सोसायटी / फ्लैट)', 'Full Address (Society / Flat)')}
+              className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+            />
+          </VoiceField>
           <select
             value={preferredProductId}
             onChange={(e) => {
@@ -933,7 +955,7 @@ export const AdminCustomersPanel: React.FC<{
               if (found?.variantLabel) setSelectedUnit(found.variantLabel);
             }}
             aria-label={tr(lang, 'उत्पादन निवडा', 'उत्पाद चुनें', 'Select Product')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
           >
             {products.map((p) => (
               <option key={p.id} value={p.id}>
@@ -945,7 +967,7 @@ export const AdminCustomersPanel: React.FC<{
             value={selectedUnit}
             onChange={(e) => setSelectedUnit(e.target.value)}
             aria-label={tr(lang, 'एकक निवडा', 'इकाई चुनें', 'Select Unit')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
           >
             {UNIT_OPTIONS.map((u) => (
               <option key={u.value} value={u.value}>
@@ -960,12 +982,12 @@ export const AdminCustomersPanel: React.FC<{
             value={dailyQty}
             onChange={(e) => setDailyQty(Number(e.target.value))}
             placeholder={tr(lang, 'प्रमाण (लि. / नग)', 'मात्रा (ली. / नग)', 'Qty')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg font-mono"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
           />
           <select
             value={packagingType}
             onChange={(e) => setPackagingType(e.target.value as 'MILK_POUCH' | 'GLASS_BOTTLE')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
           >
             <option value="GLASS_BOTTLE">{formatPackaging('GLASS_BOTTLE', lang)}</option>
             <option value="MILK_POUCH">{formatPackaging('MILK_POUCH', lang)}</option>
@@ -973,21 +995,23 @@ export const AdminCustomersPanel: React.FC<{
           <select
             value={paymentPreference}
             onChange={(e) => setPaymentPreference(e.target.value as 'COD' | 'ONLINE_UPI')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg bg-white"
+            className="px-3 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
           >
             <option value="COD">{formatPaymentMethod('COD', lang)}</option>
             <option value="ONLINE_UPI">{formatPaymentMethod('ONLINE_UPI', lang)}</option>
           </select>
-          <input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder={tr(lang, 'टीप (उदा. सकाळी 6:30 वाजता)', 'नोट (जैसे सुबह 6:30)', 'Notes (e.g. morning 6:30)')}
-            className="px-3 py-2 border border-[#D4CBB4] rounded-lg"
-          />
+          <VoiceField lang={lang} value={notes} onChangeText={setNotes}>
+            <input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={tr(lang, 'टीप (उदा. सकाळी 6:30 वाजता)', 'नोट (जैसे सुबह 6:30)', 'Notes (e.g. morning 6:30)')}
+              className="w-full px-3 pr-9 py-2 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+            />
+          </VoiceField>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#163828] text-white rounded-lg font-medium hover:bg-[#1F4B36] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#163828] dark:bg-[#23543D] text-white rounded-lg font-medium hover:bg-[#1F4B36] dark:hover:bg-[#2B664A] disabled:opacity-60 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" /> {saving ? tr(lang, 'जतन होत आहे…', 'सहेजा जा रहा है…', 'Saving…') : tr(lang, 'ग्राहक जतन करा', 'ग्राहक सहेजें', 'Save Customer')}
           </button>
@@ -995,14 +1019,14 @@ export const AdminCustomersPanel: React.FC<{
       </form>
 
       {/* Bulk CSV / TXT List Upload */}
-      <div className="bg-[#FBF8F0] border border-[#E0D6BC] rounded-xl p-5 space-y-4 text-xs">
+      <div className="bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-5 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-[#161B18] flex items-center gap-2">
-              <Upload className="w-4 h-4 text-[#163828]" />
+            <h2 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4] flex items-center gap-2">
+              <Upload className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0]" />
               {tr(lang, 'ग्राहक यादी अपलोड करा (CSV / TXT)', 'ग्राहक सूची अपलोड करें (CSV / TXT)', 'Upload Customer List (CSV / TXT)')}
             </h2>
-            <p className="text-[#4A544E] mt-0.5">
+            <p className="text-[#4A544E] dark:text-[#B2BDB7] mt-0.5">
               {tr(
                 lang,
                 'Excel मधून CSV (UTF-8) सेव्ह करून अपलोड करा. मराठी किंवा इंग्रजी दोन्ही रकाने चालतील (नाव, मोबाईल, प्रकार, गाव, पत्ता, पिनकोड, उत्पादन, प्रमाण).',
@@ -1014,7 +1038,7 @@ export const AdminCustomersPanel: React.FC<{
           <button
             type="button"
             onClick={handleDownloadSample}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#D4CBB4] rounded-lg hover:bg-[#EFECE2] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#2A3F34] text-[#161B18] dark:text-[#F0EDE4] rounded-lg hover:bg-[#EFECE2] dark:hover:bg-[#1B2D24] cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> {tr(lang, 'नमुना CSV डाउनलोड करा', 'नमूना CSV डाउनलोड करें', 'Download Sample CSV')}
           </button>
@@ -1026,17 +1050,17 @@ export const AdminCustomersPanel: React.FC<{
             type="file"
             accept=".csv,.txt,text/csv,text/plain"
             onChange={handleFileChange}
-            className="text-xs file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-[#163828] file:text-white file:text-xs file:font-medium file:cursor-pointer"
+            className="text-xs text-[#4A544E] dark:text-[#B2BDB7] file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-[#163828] dark:file:bg-[#23543D] file:text-white file:text-xs file:font-medium file:cursor-pointer"
           />
           {uploadFileName && (
-            <span className="text-[#4A544E] font-mono">{uploadFileName}</span>
+            <span className="text-[#4A544E] dark:text-[#B2BDB7] font-mono">{uploadFileName}</span>
           )}
         </div>
 
         {uploadPreview.length > 0 && (
-          <div className="space-y-3 pt-2 border-t border-[#E0D6BC]">
+          <div className="space-y-3 pt-2 border-t border-[#E0D6BC] dark:border-[#24382E]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium text-[#161B18]">
+              <p className="font-medium text-[#161B18] dark:text-[#F0EDE4]">
                 {tr(
                   lang,
                   `अपलोडसाठी तयार: एकूण ${uploadPreview.length} ग्राहक (नियमित: ${previewRegular}, रँडम: ${previewRandom})`,
@@ -1052,7 +1076,7 @@ export const AdminCustomersPanel: React.FC<{
                     setUploadFileName('');
                     if (fileInputRef.current) fileInputRef.current.value = '';
                   }}
-                  className="px-3 py-1.5 border border-[#D4CBB4] bg-white rounded-lg cursor-pointer"
+                  className="px-3 py-1.5 border border-[#D4CBB4] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg cursor-pointer"
                 >
                   {tr(lang, 'रद्द करा', 'रद्द करें', 'Cancel')}
                 </button>
@@ -1060,7 +1084,7 @@ export const AdminCustomersPanel: React.FC<{
                   type="button"
                   disabled={uploading}
                   onClick={handleConfirmUpload}
-                  className="px-4 py-1.5 bg-[#163828] text-white rounded-lg font-medium disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  className="px-4 py-1.5 bg-[#163828] dark:bg-[#23543D] text-white rounded-lg font-medium disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   {uploading
                     ? tr(lang, 'अपलोड सुरू आहे…', 'अपलोड हो रहा है…', 'Uploading…')
@@ -1069,9 +1093,9 @@ export const AdminCustomersPanel: React.FC<{
               </div>
             </div>
 
-            <div className="overflow-x-auto bg-white border border-[#E0D6BC] rounded-lg max-h-56">
+            <div className="overflow-x-auto bg-white dark:bg-[#0F1A14] border border-[#E0D6BC] dark:border-[#24382E] rounded-lg max-h-56">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#EFECE2] border-b border-[#E0D6BC] sticky top-0">
+                <thead className="bg-[#EFECE2] dark:bg-[#1B2D24] border-b border-[#E0D6BC] dark:border-[#24382E] text-[#4A544E] dark:text-[#B2BDB7] sticky top-0">
                   <tr>
                     <th className="py-2 px-3">{tr(lang, 'नाव', 'नाम', 'Name')}</th>
                     <th className="py-2 px-3">{tr(lang, 'प्रकार', 'प्रकार', 'Type')}</th>
@@ -1080,18 +1104,18 @@ export const AdminCustomersPanel: React.FC<{
                     <th className="py-2 px-3 text-right">{tr(lang, 'प्रमाण', 'मात्रा', 'Qty')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EFECE2]">
+                <tbody className="divide-y divide-[#EFECE2] dark:divide-[#1E2F26]">
                   {uploadPreview.slice(0, 15).map((r, i) => (
                     <tr key={`${r.name}-${i}`}>
-                      <td className="py-1.5 px-3 font-medium">{r.name}</td>
-                      <td className="py-1.5 px-3">
+                      <td className="py-1.5 px-3 font-medium text-[#161B18] dark:text-[#F0EDE4]">{r.name}</td>
+                      <td className="py-1.5 px-3 text-[#4A544E] dark:text-[#B2BDB7]">
                         {r.customerType === 'REGULAR'
                           ? tr(lang, 'नियमित', 'नियमित', 'Regular')
                           : tr(lang, 'रँडम', 'रैंडम', 'Random')}
                       </td>
-                      <td className="py-1.5 px-3">{r.village} ({r.pincode})</td>
-                      <td className="py-1.5 px-3">{r.preferredProductName}</td>
-                      <td className="py-1.5 px-3 text-right font-mono tabular-nums">{r.dailyQty}</td>
+                      <td className="py-1.5 px-3 text-[#4A544E] dark:text-[#B2BDB7]">{r.village} ({r.pincode})</td>
+                      <td className="py-1.5 px-3 text-[#4A544E] dark:text-[#B2BDB7]">{r.preferredProductName}</td>
+                      <td className="py-1.5 px-3 text-right font-mono tabular-nums text-[#161B18] dark:text-[#F0EDE4]">{r.dailyQty}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1104,7 +1128,7 @@ export const AdminCustomersPanel: React.FC<{
       {/* Filters & Customers List */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <div className="inline-flex p-1 bg-[#EFECE2] rounded-lg gap-1">
+          <div className="inline-flex p-1 bg-[#EFECE2] dark:bg-[#0F1A14] rounded-lg gap-1 overflow-x-auto no-scrollbar max-w-full">
             {([
               ['ALL', tr(lang, `सर्व (${customers.length})`, `सभी (${customers.length})`, `All (${customers.length})`)],
               ['REGULAR', tr(lang, `नियमित (${regularCount})`, `नियमित (${regularCount})`, `Regular (${regularCount})`)],
@@ -1115,7 +1139,7 @@ export const AdminCustomersPanel: React.FC<{
                 type="button"
                 onClick={() => setTypeFilter(val)}
                 className={`px-3 py-1.5 rounded-md font-medium cursor-pointer whitespace-nowrap ${
-                  typeFilter === val ? 'bg-[#163828] text-white' : 'text-[#4A544E]'
+                  typeFilter === val ? 'bg-[#163828] dark:bg-[#23543D] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7]'
                 }`}
               >
                 {label}
@@ -1127,7 +1151,7 @@ export const AdminCustomersPanel: React.FC<{
             value={villageFilter}
             onChange={(e) => setVillageFilter(e.target.value)}
             aria-label={tr(lang, 'गावानुसार गाळा', 'गांव अनुसार फ़िल्टर', 'Filter by village')}
-            className="px-3 py-2 bg-white border border-[#D4CBB4] rounded-lg"
+            className="px-3 py-2 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#2A3F34] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
           >
             <option value="ALL">{tr(lang, 'सर्व गावे (डोंबिवली परिसर)', 'सभी गांव (डोंबिवली क्षेत्र)', 'All Villages')}</option>
             {DOMBIVLI_VILLAGES.filter((v) => v.id !== 'other').map((v) => {
@@ -1140,17 +1164,19 @@ export const AdminCustomersPanel: React.FC<{
             })}
           </select>
 
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={tr(lang, 'नाव, मोबाईल किंवा पिनकोड शोधा...', 'नाम, मोबाइल या पिनकोड खोजें...', 'Search name, phone, PIN...')}
-            className="flex-1 min-w-[180px] px-3 py-2 bg-white border border-[#D4CBB4] rounded-lg"
-          />
+          <VoiceField lang={lang} value={search} onChangeText={setSearch} mode="replace" className="flex-1 min-w-[200px]">
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={tr(lang, 'नाव, मोबाईल किंवा पिनकोड शोधा...', 'नाम, मोबाइल या पिनकोड खोजें...', 'Search name, phone, PIN...')}
+              className="w-full px-3 pr-9 py-2 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#2A3F34] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+            />
+          </VoiceField>
         </div>
 
-        <div className="overflow-x-auto bg-white border border-[#E0D6BC] rounded-xl">
+        <div className="overflow-x-auto bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
           {filteredCustomers.length === 0 ? (
-            <p className="p-8 text-center text-xs text-[#6A746E]">
+            <p className="p-8 text-center text-xs text-[#6A746E] dark:text-[#8A9991]">
               {tr(
                 lang,
                 'अद्याप कोणतेही ग्राहक नोंदवलेले नाहीत. वरील फॉर्ममधून नियमित/रँडम ग्राहक जोडा किंवा CSV यादी अपलोड करा.',
@@ -1160,73 +1186,123 @@ export const AdminCustomersPanel: React.FC<{
             </p>
           ) : (
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#FBF8F0] border-b border-[#E0D6BC] text-[#4A544E]">
+              <thead className="bg-[#FBF8F0] dark:bg-[#1B2D24] border-b border-[#E0D6BC] dark:border-[#24382E] text-[#4A544E] dark:text-[#B2BDB7]">
                 <tr>
                   <th className="py-2.5 px-4">{tr(lang, 'ग्राहक व मोबाईल', 'ग्राहक व मोबाइल', 'Customer & Phone')}</th>
                   <th className="py-2.5 px-4">{tr(lang, 'प्रकार', 'प्रकार', 'Type')}</th>
                   <th className="py-2.5 px-4">{tr(lang, 'गाव व पिनकोड', 'गांव व पिनकोड', 'Village & PIN')}</th>
                   <th className="py-2.5 px-4">{tr(lang, 'उत्पादन व पॅकिंग', 'उत्पाद व पैकिंग', 'Product & Packing')}</th>
                   <th className="py-2.5 px-4 text-right">{tr(lang, 'प्रमाण', 'मात्रा', 'Qty')}</th>
+                  <th className="py-2.5 px-4 text-right">{tr(lang, 'बिलिंगमध्ये जमा', 'बिलिंग में जोड़ा', 'Added to Bill')}</th>
                   <th className="py-2.5 px-4 text-right">{tr(lang, 'कृती', 'कार्रवाई', 'Actions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFECE2]">
-                {filteredCustomers.map((c) => (
-                  <tr key={c.id}>
-                    <td className="py-2.5 px-4">
-                      <div className="font-semibold text-[#161B18]">{c.name}</div>
-                      <div className="font-mono text-[#6A746E]">{c.phone || '—'}</div>
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const nextType: CustomerType = c.customerType === 'REGULAR' ? 'RANDOM' : 'REGULAR';
-                          await onSaveCustomer({ ...c, customerType: nextType });
-                          onFlash(
-                            tr(
-                              lang,
-                              `${c.name} आता ${nextType === 'REGULAR' ? 'नियमित' : 'रँडम'} ग्राहक म्हणून बदलले.`,
-                              `${c.name} को ${nextType === 'REGULAR' ? 'नियमित' : 'रैंडम'} ग्राहक में बदला गया।`,
-                              `Moved ${c.name} to ${nextType}.`
-                            )
-                          );
-                        }}
-                        className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap ${
-                          c.customerType === 'REGULAR'
-                            ? 'bg-[#ECFDF5] text-[#166534] border border-[#A7F3D0]'
-                            : 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
-                        }`}
-                      >
-                        {c.customerType === 'REGULAR'
-                          ? tr(lang, 'नियमित', 'नियमित', 'Regular')
-                          : tr(lang, 'रँडम', 'रैंडम', 'Random')}
-                      </button>
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <div className="text-[#161B18]">{c.village}</div>
-                      <div className="font-mono text-[#6A746E]">{c.pincode}</div>
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <div>{c.preferredProductName || '—'}</div>
-                      <div className="text-[#6A746E]">{formatPackaging(c.packagingType, lang)} · {formatPaymentMethod(c.paymentPreference, lang)}</div>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums">{c.dailyQty}</td>
-                    <td className="py-2.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onDeleteCustomer(c.id);
-                          onFlash(tr(lang, `${c.name} हटवले.`, `${c.name} हटाया गया।`, `Deleted ${c.name}.`));
-                        }}
-                        className="text-[#991B1B] p-1 cursor-pointer"
-                        aria-label={tr(lang, `${c.name} हटवा`, `${c.name} हटाएं`, `Delete ${c.name}`)}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-[#EFECE2] dark:divide-[#1E2F26]">
+                {filteredCustomers.map((c) => {
+                  const matched = orders.filter(
+                    (o) =>
+                      o.deliveryStatus !== 'CANCELLED' &&
+                      o.paymentStatus !== 'PAID' &&
+                      o.paymentStatus !== 'COD_COLLECTED' &&
+                      ((o.customerId && o.customerId === c.id) ||
+                        (o.billingMode === 'ADD_TO_BILL' &&
+                          o.customerName.trim().toLowerCase() === c.name.trim().toLowerCase()))
+                  );
+                  const total = matched.reduce((sum, o) => sum + (o.finalPayable || 0), 0);
+                  const waUrl = c.phone
+                    ? buildWhatsAppUrl(
+                        c.phone,
+                        buildCustomerStatementMessage(
+                          { name: c.name, village: c.village, pincode: c.pincode },
+                          matched,
+                          total,
+                          settings,
+                          lang
+                        )
+                      )
+                    : null;
+
+                  return (
+                    <tr key={c.id}>
+                      <td className="py-2.5 px-4">
+                        <div className="font-semibold text-[#161B18] dark:text-[#F0EDE4]">{c.name}</div>
+                        <div className="font-mono text-[#6A746E] dark:text-[#8A9991]">{c.phone || '—'}</div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextType: CustomerType = c.customerType === 'REGULAR' ? 'RANDOM' : 'REGULAR';
+                            await onSaveCustomer({ ...c, customerType: nextType });
+                            onFlash(
+                              tr(
+                                lang,
+                                `${c.name} आता ${nextType === 'REGULAR' ? 'नियमित' : 'रँडम'} ग्राहक म्हणून बदलले.`,
+                                `${c.name} को ${nextType === 'REGULAR' ? 'नियमित' : 'रैंडम'} ग्राहक में बदला गया।`,
+                                `Moved ${c.name} to ${nextType}.`
+                              )
+                            );
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-medium cursor-pointer whitespace-nowrap border ${
+                            c.customerType === 'REGULAR'
+                              ? 'bg-[#ECFDF5] dark:bg-[#112A1F] text-[#166534] dark:text-[#8FD8B0] border-[#A7F3D0] dark:border-[#1E563B]'
+                              : 'bg-[#FFFBEB] dark:bg-[#2A2210] text-[#92400E] dark:text-[#E8C56C] border-[#FDE68A] dark:border-[#5A471E]'
+                          }`}
+                        >
+                          {c.customerType === 'REGULAR'
+                            ? tr(lang, 'नियमित', 'नियमित', 'Regular')
+                            : tr(lang, 'रँडम', 'रैंडम', 'Random')}
+                        </button>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="text-[#161B18] dark:text-[#F0EDE4]">{c.village}</div>
+                        <div className="font-mono text-[#6A746E] dark:text-[#8A9991]">{c.pincode}</div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="text-[#161B18] dark:text-[#F0EDE4]">{c.preferredProductName || '—'}</div>
+                        <div className="text-[#6A746E] dark:text-[#8A9991]">{formatPackaging(c.packagingType, lang)} · {formatPaymentMethod(c.paymentPreference, lang)}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#161B18] dark:text-[#F0EDE4]">{c.dailyQty}</td>
+                      <td className="py-2.5 px-4 text-right">
+                        {matched.length > 0 ? (
+                          <div>
+                            <div className="font-mono font-semibold tabular-nums text-[#163828] dark:text-[#8FD8B0]">{formatINR(total)}</div>
+                            <div className="text-[10px] text-[#6A746E] dark:text-[#8A9991]">{matched.length} {tr(lang, 'ऑर्डर्स', 'ऑर्डर', 'orders')}</div>
+                          </div>
+                        ) : (
+                          <span className="font-mono text-[#6A746E] dark:text-[#8A9991]">₹0</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={tr(lang, 'WhatsApp वर बिल तपशील पाठवा', 'WhatsApp पर बिल विवरण भेजें', 'Send Bill Statement on WhatsApp')}
+                              aria-label={tr(lang, `${c.name} यांना WhatsApp वर बिल पाठवा`, `${c.name} को WhatsApp पर बिल भेजें`, `Send WhatsApp bill to ${c.name}`)}
+                              className="inline-flex items-center justify-center p-1.5 rounded-md bg-[#15803D] hover:bg-[#166534] text-white transition-colors"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onDeleteCustomer(c.id);
+                              onFlash(tr(lang, `${c.name} हटवले.`, `${c.name} हटाया गया।`, `Deleted ${c.name}.`));
+                            }}
+                            className="text-[#991B1B] dark:text-[#FCA5A5] p-1 cursor-pointer"
+                            aria-label={tr(lang, `${c.name} हटवा`, `${c.name} हटाएं`, `Delete ${c.name}`)}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

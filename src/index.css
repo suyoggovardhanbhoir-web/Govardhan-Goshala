@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Fraunces", "Noto Serif Devanagari", Georgia, serif;
@@ -10,8 +11,21 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    background-color: #F8F8F6;
+    background-color: #FBF8F0;
     color: #161B18;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    background-color: #0D1511;
+    color: #ECF1EE;
+  }
+
+  html.dark input,
+  html.dark select,
+  html.dark textarea {
+    color-scheme: dark;
   }
 
   .font-display {
@@ -20,6 +34,23 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }
 

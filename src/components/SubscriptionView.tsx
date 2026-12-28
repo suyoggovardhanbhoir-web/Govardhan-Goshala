@@ -3,6 +3,8 @@ import { Calendar, Pause, Play, XCircle } from 'lucide-react';
 import { BusinessSettings, LangCode, Product, SubscriptionRecord } from '../lib/types';
 import { UNIT_OPTIONS } from '../lib/defaults';
 import { formatBillingMethod, formatINR, formatPackaging, formatStatus, getLocalizedName, tr, TRANSLATIONS } from '../lib/i18n';
+import { getOrCreateGuestId } from '../lib/guestSession';
+import { VoiceField } from './VoiceInputButton';
 
 interface Props {
   lang: LangCode;
@@ -23,7 +25,6 @@ export const SubscriptionView: React.FC<Props> = ({
   settings,
   subscriptions,
   user,
-  onSignIn,
   onCreate,
   onUpdateStatus
 }) => {
@@ -38,8 +39,9 @@ export const SubscriptionView: React.FC<Props> = ({
   const [frequency, setFrequency] = useState<'DAILY' | 'ALTERNATE' | 'WEEKDAYS'>('DAILY');
   const [billingMethod, setBillingMethod] = useState<SubscriptionRecord['billingMethod']>('PREPAID_MONTHLY');
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [customerName, setCustomerName] = useState(user?.displayName || '');
   const [address, setAddress] = useState('');
-  const [pincode, setPincode] = useState('400050');
+  const [pincode, setPincode] = useState('421201');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -51,12 +53,9 @@ export const SubscriptionView: React.FC<Props> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) {
-      await onSignIn();
-      return;
-    }
-    if (!product || !address.trim()) {
-      setMsg(tr(lang, 'कृपया तुमचा महाराष्ट्रातील डिलिव्हरी पत्ता भरा.', 'कृपया अपना महाराष्ट्र डिलीवरी पता भरें।', 'Please provide your Maharashtra delivery address.'));
+    const finalName = (customerName.trim() || user?.displayName || '').trim();
+    if (!product || !finalName || !address.trim()) {
+      setMsg(tr(lang, 'कृपया तुमचे नाव आणि डिलिव्हरी पत्ता भरा.', 'कृपया अपना नाम और डिलीवरी पता भरें।', 'Please provide your name and delivery address.'));
       return;
     }
     setSaving(true);
@@ -65,8 +64,8 @@ export const SubscriptionView: React.FC<Props> = ({
       const now = new Date().toISOString();
       const sub: SubscriptionRecord = {
         id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        userId: user.uid,
-        customerName: (user.displayName || tr(lang, 'ग्राहक', 'ग्राहक', 'Customer')).slice(0, 120),
+        userId: user?.uid || getOrCreateGuestId(),
+        customerName: finalName.slice(0, 120),
         productId: product.id,
         productName: product.nameEn,
         packagingType,
@@ -95,13 +94,16 @@ export const SubscriptionView: React.FC<Props> = ({
     }
   };
 
+  const fieldCls =
+    'w-full px-3 py-2.5 border border-[#D8D3C8] dark:border-[#2E483C] rounded-xl bg-white dark:bg-[#0F1914] text-sm text-[#161B18] dark:text-[#ECF1EE] focus:outline-none focus:border-[#163828] dark:focus:border-[#C99A2E]';
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-10 sm:space-y-12">
       <div>
-        <h1 className="font-display text-3xl font-semibold text-[#161B18] tracking-tight">
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#ECF1EE] tracking-tight">
           {t.navSubscribe}
         </h1>
-        <p className="text-sm text-[#4A544E] mt-1.5">
+        <p className="text-xs sm:text-sm text-[#4A544E] dark:text-[#A9B7AF] mt-1.5">
           {tr(
             lang,
             'दररोज, एक दिवसाआड किंवा सोमवार-शुक्रवारसाठी पात्र सबस्क्रिप्शन किंमत निवडा.',
@@ -111,11 +113,11 @@ export const SubscriptionView: React.FC<Props> = ({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <form onSubmit={handleSubmit} className="lg:col-span-7 bg-white border border-[#E2DED5] rounded-xl p-6 sm:p-8 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+        <form onSubmit={handleSubmit} className="lg:col-span-7 bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-2xl p-5 sm:p-8 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{tr(lang, 'उत्पादन निवडा', 'उत्पाद चुनें', 'Product')}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{tr(lang, 'उत्पादन निवडा', 'उत्पाद चुनें', 'Product')}</span>
               <select
                 value={productId}
                 onChange={(e) => {
@@ -124,7 +126,7 @@ export const SubscriptionView: React.FC<Props> = ({
                   const found = eligible.find((p) => p.id === pid);
                   if (found?.variantLabel) setSelectedUnit(found.variantLabel);
                 }}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg bg-white text-sm"
+                className={fieldCls}
               >
                 {eligible.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -135,11 +137,11 @@ export const SubscriptionView: React.FC<Props> = ({
             </label>
 
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{tr(lang, 'एकक निवडा', 'इकाई चुनें', 'Select Unit')}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{tr(lang, 'एकक निवडा', 'इकाई चुनें', 'Select Unit')}</span>
               <select
                 value={selectedUnit}
                 onChange={(e) => setSelectedUnit(e.target.value)}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg bg-white text-sm"
+                className={fieldCls}
               >
                 {UNIT_OPTIONS.map((u) => (
                   <option key={u.value} value={u.value}>
@@ -150,11 +152,11 @@ export const SubscriptionView: React.FC<Props> = ({
             </label>
 
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.choosePackaging}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.choosePackaging}</span>
               <select
                 value={packagingType}
                 onChange={(e) => setPackagingType(e.target.value as 'MILK_POUCH' | 'GLASS_BOTTLE')}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg bg-white text-sm"
+                className={fieldCls}
               >
                 <option value="GLASS_BOTTLE">{t.glassBottle} (+₹{settings.defaultBottleDeposit} {t.depositLabel})</option>
                 <option value="MILK_POUCH">{t.milkPouch} (₹0 {t.depositLabel})</option>
@@ -162,11 +164,11 @@ export const SubscriptionView: React.FC<Props> = ({
             </label>
 
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.frequency}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.frequency}</span>
               <select
                 value={frequency}
                 onChange={(e) => setFrequency(e.target.value as SubscriptionRecord['frequency'])}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg bg-white text-sm"
+                className={fieldCls}
               >
                 <option value="DAILY">{tr(lang, 'दररोज (महिन्यात ३० डिलिव्हरी)', 'रोज़ाना (30 डिलीवरी / माह)', 'Daily (30 deliveries / mo)')}</option>
                 <option value="ALTERNATE">{tr(lang, 'एक दिवसाआड (महिन्यात १५)', 'एक दिन छोड़कर (15 / माह)', 'Alternate Days (15 / mo)')}</option>
@@ -175,11 +177,11 @@ export const SubscriptionView: React.FC<Props> = ({
             </label>
 
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.billingCycle}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.billingCycle}</span>
               <select
                 value={billingMethod}
                 onChange={(e) => setBillingMethod(e.target.value as SubscriptionRecord['billingMethod'])}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg bg-white text-sm"
+                className={fieldCls}
               >
                 <option value="PREPAID_MONTHLY">{formatBillingMethod('PREPAID_MONTHLY', lang)}</option>
                 <option value="PREPAID_WEEKLY">{formatBillingMethod('PREPAID_WEEKLY', lang)}</option>
@@ -190,98 +192,117 @@ export const SubscriptionView: React.FC<Props> = ({
             </label>
 
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.qtyPerDelivery}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.qtyPerDelivery}</span>
               <input
                 type="number"
                 min={1}
                 max={20}
                 value={qty}
                 onChange={(e) => setQty(Math.max(1, Number(e.target.value)))}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg text-sm font-mono tabular-nums"
+                className={`${fieldCls} font-mono tabular-nums`}
               />
             </label>
 
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.startDate}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.startDate}</span>
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg text-sm font-mono"
+                className={`${fieldCls} font-mono`}
               />
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <label className="block text-xs sm:col-span-3">
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.fullName}</span>
+              <VoiceField lang={lang} value={customerName} onChangeText={setCustomerName} mode="replace">
+                <input
+                  type="text"
+                  required
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder={tr(lang, 'उदा. राजेश पाटील', 'जैसे राजेश पाटिल', 'e.g., Rajesh Patil')}
+                  className={`${fieldCls} pr-10`}
+                />
+              </VoiceField>
+            </label>
             <label className="block text-xs sm:col-span-2">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.address}</span>
-              <input
-                type="text"
-                required
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder={tr(lang, 'फ्लॅट, सोसायटी, रस्ता, शहर', 'फ्लैट, सोसायटी, सड़क, शहर', 'Flat, Society, Road, City')}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg text-sm"
-              />
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.address}</span>
+              <VoiceField lang={lang} value={address} onChangeText={setAddress}>
+                <input
+                  type="text"
+                  required
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder={tr(lang, 'फ्लॅट, सोसायटी, रस्ता, शहर', 'फ्लैट, सोसायटी, सड़क, शहर', 'Flat, Society, Road, City')}
+                  className={`${fieldCls} pr-10`}
+                />
+              </VoiceField>
             </label>
             <label className="block text-xs">
-              <span className="text-[#4A544E] font-medium block mb-1.5">{t.pincode}</span>
+              <span className="text-[#4A544E] dark:text-[#B4C2BA] font-medium block mb-1.5">{t.pincode}</span>
               <input
                 type="text"
                 required
                 value={pincode}
                 onChange={(e) => setPincode(e.target.value)}
-                className="w-full px-3 py-2.5 border border-[#D8D3C8] rounded-lg text-sm font-mono"
+                className={`${fieldCls} font-mono`}
               />
             </label>
           </div>
 
-          {msg && <p className="text-xs text-[#166534] bg-[#ECFDF5] p-3 rounded-lg">{msg}</p>}
+          {msg && (
+            <p className="text-xs text-[#166534] dark:text-[#6EE7B7] bg-[#ECFDF5] dark:bg-[#0E2B1E] border border-[#A7F3D0] dark:border-[#1F5E41] p-3 rounded-xl">
+              {msg}
+            </p>
+          )}
 
           <button
             type="submit"
             disabled={saving}
-            className="px-6 py-3 bg-[#1D352B] text-white text-sm font-medium rounded-lg hover:bg-[#274639] cursor-pointer"
+            className="w-full sm:w-auto min-h-[44px] px-6 py-3 bg-[#1D352B] dark:bg-[#C99A2E] text-white dark:text-[#10291D] text-sm font-semibold rounded-xl hover:opacity-95 cursor-pointer"
           >
-            {!user ? t.signIn : saving ? tr(lang, 'जतन होत आहे…', 'सहेजा जा रहा है…', 'Saving…') : t.subscribeNow}
+            {saving ? tr(lang, 'जतन होत आहे…', 'सहेजा जा रहा है…', 'Saving…') : t.subscribeNow}
           </button>
         </form>
 
         {/* Live Subscription Billing Summary */}
-        <aside className="lg:col-span-5 bg-white border border-[#E2DED5] rounded-xl p-6 sm:p-8 flex flex-col justify-between">
+        <aside className="lg:col-span-5 bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-2xl p-5 sm:p-8 flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18]">
-              <Calendar className="w-4 h-4 text-[#1D352B]" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] dark:text-[#ECF1EE]">
+              <Calendar className="w-4 h-4 text-[#1D352B] dark:text-[#8FD8B0]" />
               <span>{tr(lang, 'बिलिंग कालावधीचा अंदाज', 'बिलिंग चक्र अनुमान', 'Billing Cycle Estimate')}</span>
             </div>
 
             {product && (
-              <div className="space-y-3 text-sm pt-2 border-t border-[#EFECE6]">
-                <div className="flex justify-between">
-                  <span className="text-[#4A544E]">{tr(lang, 'निवडलेले उत्पादन', 'चुना गया उत्पाद', 'Selected Product')}</span>
-                  <span className="font-medium text-[#161B18]">{getLocalizedName(product, lang)}</span>
+              <div className="space-y-3 text-sm pt-2 border-t border-[#EFECE6] dark:border-[#1E3128] text-[#161B18] dark:text-[#ECF1EE]">
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#4A544E] dark:text-[#B4C2BA]">{tr(lang, 'निवडलेले उत्पादन', 'चुना गया उत्पाद', 'Selected Product')}</span>
+                  <span className="font-medium text-right">{getLocalizedName(product, lang)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4A544E]">{tr(lang, 'सबस्क्रिप्शन दर', 'सब्सक्रिप्शन दर', 'Subscription Unit Rate')}</span>
-                  <span className="font-mono tabular-nums text-[#166534] font-semibold">
+                  <span className="text-[#4A544E] dark:text-[#B4C2BA]">{tr(lang, 'सबस्क्रिप्शन दर', 'सब्सक्रिप्शन दर', 'Subscription Unit Rate')}</span>
+                  <span className="font-mono tabular-nums text-[#166534] dark:text-[#6EE7B7] font-semibold">
                     {formatINR(product.subscriptionPrice)}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4A544E]">{tr(lang, 'एकूण डिलिव्हरी दिवस', 'कुल डिलीवरी दिन', 'Cycle Deliveries')}</span>
+                  <span className="text-[#4A544E] dark:text-[#B4C2BA]">{tr(lang, 'एकूण डिलिव्हरी दिवस', 'कुल डिलीवरी दिन', 'Cycle Deliveries')}</span>
                   <span className="font-mono tabular-nums">{deliveriesPerCycle} {tr(lang, 'दिवस', 'दिन', 'days')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#4A544E]">{tr(lang, 'अंदाजित दुधाची रक्कम', 'अनुमानित दूध मूल्य', 'Estimated Milk Subtotal')}</span>
+                  <span className="text-[#4A544E] dark:text-[#B4C2BA]">{tr(lang, 'अंदाजित दुधाची रक्कम', 'अनुमानित दूध मूल्य', 'Estimated Milk Subtotal')}</span>
                   <span className="font-mono tabular-nums font-semibold">{formatINR(cycleProductTotal)}</span>
                 </div>
-                <div className="flex justify-between text-[#92400E]">
+                <div className="flex justify-between text-[#92400E] dark:text-[#FCD34D]">
                   <span>{t.bottleDeposit}</span>
                   <span className="font-mono tabular-nums">{formatINR(initialDeposit)}</span>
                 </div>
-                <div className="pt-3 border-t border-[#E2DED5] flex justify-between text-base font-semibold">
+                <div className="pt-3 border-t border-[#E2DED5] dark:border-[#24382E] flex justify-between text-base font-semibold">
                   <span>{tr(lang, 'एकूण प्रारंभिक देय', 'प्रारंभिक कुल देय', 'Initial Cycle Payable')}</span>
-                  <span className="font-mono tabular-nums text-[#1D352B]">
+                  <span className="font-mono tabular-nums text-[#1D352B] dark:text-[#8FD8B0]">
                     {formatINR(cycleProductTotal + initialDeposit)}
                   </span>
                 </div>
@@ -289,7 +310,7 @@ export const SubscriptionView: React.FC<Props> = ({
             )}
           </div>
 
-          <p className="text-xs text-[#6A746E] mt-6 leading-relaxed">
+          <p className="text-xs text-[#6A746E] dark:text-[#8FA197] mt-6 leading-relaxed">
             {tr(
               lang,
               'कोणत्याही ग्राहकाकडून मंजूर मँडेटशिवाय आपोआप पैसे कापले जात नाहीत. सुट्टी, थांबवलेले व वगळलेले दिवस अंतिम बिल लेजरमध्ये समायोजित केले जातात.',
@@ -302,24 +323,17 @@ export const SubscriptionView: React.FC<Props> = ({
 
       {/* Customer Subscriptions Ledger */}
       <section className="space-y-4">
-        <h2 className="font-display text-xl font-semibold text-[#161B18]">
+        <h2 className="font-display text-xl font-semibold text-[#161B18] dark:text-[#ECF1EE]">
           {tr(lang, 'तुमची चालू आणि मागील सबस्क्रिप्शन्स', 'आपके सक्रिय और पुराने सब्सक्रिप्शन', 'Your Active & Past Subscriptions')}
         </h2>
-        {!user ? (
-          <div className="bg-white border border-[#E2DED5] rounded-xl p-8 text-center">
-            <p className="text-sm text-[#4A544E] mb-4">{t.signInRequired}</p>
-            <button onClick={onSignIn} className="px-5 py-2.5 bg-[#1D352B] text-white text-sm rounded-lg cursor-pointer">
-              {t.signIn}
-            </button>
-          </div>
-        ) : subscriptions.length === 0 ? (
-          <div className="bg-white border border-[#E2DED5] rounded-xl p-8 text-center text-sm text-[#6A746E]">
+        {subscriptions.length === 0 ? (
+          <div className="bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-2xl p-8 text-center text-sm text-[#6A746E] dark:text-[#8FA197]">
             {tr(lang, 'अद्याप कोणतेही सबस्क्रिप्शन सुरू केलेले नाही. वरून तुमची दैनंदिन योजना सुरू करा.', 'अभी तक कोई सब्सक्रिप्शन शुरू नहीं किया गया है।', 'No subscriptions created yet. Start your daily Gir cow milk plan above.')}
           </div>
         ) : (
-          <div className="overflow-x-auto bg-white border border-[#E2DED5] rounded-xl">
+          <div className="overflow-x-auto bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-2xl">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#E2DED5] bg-[#F8F8F6] text-[#4A544E]">
+              <thead className="border-b border-[#E2DED5] dark:border-[#24382E] bg-[#F8F8F6] dark:bg-[#192921] text-[#4A544E] dark:text-[#B4C2BA]">
                 <tr>
                   <th className="py-3 px-4 font-medium">{tr(lang, 'उत्पादन', 'उत्पाद', 'Product')}</th>
                   <th className="py-3 px-4 font-medium">{tr(lang, 'पॅकिंग', 'पैकिंग', 'Packaging')}</th>
@@ -330,45 +344,53 @@ export const SubscriptionView: React.FC<Props> = ({
                   <th className="py-3 px-4 font-medium text-right">{tr(lang, 'कृती', 'कार्रवाई', 'Actions')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFECE6]">
+              <tbody className="divide-y divide-[#EFECE6] dark:divide-[#1E3128] text-[#161B18] dark:text-[#ECF1EE]">
                 {subscriptions.map((sub) => (
-                  <tr key={sub.id} className="hover:bg-[#FAF9F6]">
-                    <td className="py-3 px-4 font-medium text-[#161B18]">
+                  <tr key={sub.id} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1A2A22]">
+                    <td className="py-3 px-4 font-medium">
                       {sub.productName} · x{sub.quantityPerDelivery}
                     </td>
-                    <td className="py-3 px-4 text-[#4A544E]">{formatPackaging(sub.packagingType, lang)}</td>
-                    <td className="py-3 px-4 text-[#4A544E]">{formatBillingMethod(sub.billingMethod, lang)}</td>
+                    <td className="py-3 px-4 text-[#4A544E] dark:text-[#B4C2BA]">{formatPackaging(sub.packagingType, lang)}</td>
+                    <td className="py-3 px-4 text-[#4A544E] dark:text-[#B4C2BA]">{formatBillingMethod(sub.billingMethod, lang)}</td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums">{formatINR(sub.unitSubscriptionPrice)}</td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums">{formatINR(sub.cycleAmount)}</td>
                     <td className="py-3 px-4 font-medium">
-                      <span className={sub.status === 'ACTIVE' ? 'text-[#166534]' : sub.status === 'PAUSED' ? 'text-[#92400E]' : 'text-[#991B1B]'}>
+                      <span className={sub.status === 'ACTIVE' ? 'text-[#166534] dark:text-[#6EE7B7]' : sub.status === 'PAUSED' ? 'text-[#92400E] dark:text-[#FCD34D]' : 'text-[#991B1B] dark:text-[#FCA5A5]'}>
                         {formatStatus(sub.status, lang)}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                      {sub.status === 'ACTIVE' && (
-                        <button
-                          onClick={() => onUpdateStatus(sub.id, 'PAUSED')}
-                          className="inline-flex items-center gap-1 text-[#92400E] hover:underline cursor-pointer"
-                        >
-                          <Pause className="w-3.5 h-3.5" /> {t.pause}
-                        </button>
-                      )}
-                      {sub.status === 'PAUSED' && (
-                        <button
-                          onClick={() => onUpdateStatus(sub.id, 'ACTIVE')}
-                          className="inline-flex items-center gap-1 text-[#166534] hover:underline cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5" /> {t.resume}
-                        </button>
-                      )}
-                      {sub.status !== 'CANCELLED' && (
-                        <button
-                          onClick={() => onUpdateStatus(sub.id, 'CANCELLED')}
-                          className="inline-flex items-center gap-1 text-[#991B1B] hover:underline cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> {t.cancel}
-                        </button>
+                      {user ? (
+                        <>
+                          {sub.status === 'ACTIVE' && (
+                            <button
+                              onClick={() => onUpdateStatus(sub.id, 'PAUSED')}
+                              className="inline-flex items-center gap-1 text-[#92400E] dark:text-[#FCD34D] hover:underline cursor-pointer"
+                            >
+                              <Pause className="w-3.5 h-3.5" /> {t.pause}
+                            </button>
+                          )}
+                          {sub.status === 'PAUSED' && (
+                            <button
+                              onClick={() => onUpdateStatus(sub.id, 'ACTIVE')}
+                              className="inline-flex items-center gap-1 text-[#166534] dark:text-[#6EE7B7] hover:underline cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5" /> {t.resume}
+                            </button>
+                          )}
+                          {sub.status !== 'CANCELLED' && (
+                            <button
+                              onClick={() => onUpdateStatus(sub.id, 'CANCELLED')}
+                              className="inline-flex items-center gap-1 text-[#991B1B] dark:text-[#FCA5A5] hover:underline cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" /> {t.cancel}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-[#6A746E] dark:text-[#8FA197]">
+                          {tr(lang, 'बदलासाठी गोशाळेशी संपर्क साधा', 'बदलाव हेतु गोशाला से संपर्क करें', 'Contact Goshala to change')}
+                        </span>
                       )}
                     </td>
                   </tr>

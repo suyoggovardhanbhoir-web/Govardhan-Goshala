@@ -33,6 +33,7 @@ import {
   CodCollection,
   CouponRecord,
   CustomerAddress,
+  CustomerDirectoryEntry,
   CustomerRecord,
   CustomerWallet,
   InvoiceRecord,
@@ -47,6 +48,7 @@ import {
   SubscriptionDeliveryTask,
   SubscriptionRecord,
   WalletTransaction,
+  WhatsAppLeadRecord,
   WishlistItem
 } from './types';
 
@@ -285,7 +287,7 @@ export async function fetchAdminData(): Promise<{
 }
 
 // ---- Place Order (Atomic WriteBatch honoring COD Honesty & Price Snapshot) ----
-export async function placeCustomerOrder(order: OrderRecord): Promise<void> {
+export async function placeCustomerOrder(order: OrderRecord): Promise<InvoiceRecord> {
   try {
     const batch = writeBatch(db);
     const now = new Date().toISOString();
@@ -342,7 +344,7 @@ export async function placeCustomerOrder(order: OrderRecord): Promise<void> {
     }
 
     const invId = makeId('inv');
-    batch.set(doc(db, 'invoices', invId), {
+    const invoice: InvoiceRecord = {
       id: invId,
       invoiceNumber: `INV-${order.orderNumber}`,
       orderId: order.id,
@@ -359,9 +361,32 @@ export async function placeCustomerOrder(order: OrderRecord): Promise<void> {
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
       issuedAt: now
-    });
+    };
+    batch.set(doc(db, 'invoices', invId), invoice);
+
+    // Automatically save buyer phone number to Admin-only WhatsApp leads for billing & promotions
+    const rawPhone = (order.customerPhone || '').trim().replace(/[^0-9+\-\s]/g, '').slice(0, 24);
+    const phoneDigits = rawPhone.replace(/\D/g, '');
+    if (phoneDigits.length >= 10 && rawPhone.length >= 10) {
+      const leadId = makeId('lead');
+      const villageGuess = (order.address || '').split(' - ')[0]?.trim().slice(0, 100) || '';
+      const lead: WhatsAppLeadRecord = {
+        id: leadId,
+        userId: order.userId,
+        name: (order.customerName || 'Customer').trim().slice(0, 120),
+        phone: rawPhone,
+        customerType: order.customerType === 'REGULAR' ? 'REGULAR' : 'RANDOM',
+        village: villageGuess,
+        pincode: (order.pincode || '').trim().slice(0, 10),
+        lastOrderNumber: order.orderNumber.slice(0, 64),
+        optedIn: true,
+        createdAt: now
+      };
+      batch.set(doc(db, 'whatsapp_leads', leadId), lead);
+    }
 
     await batch.commit();
+    return invoice;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `orders/${order.id}`);
   }
@@ -1150,12 +1175,46 @@ export async function fetchCustomers(): Promise<CustomerRecord[]> {
   }
 }
 
+function toDirectoryEntry(c: CustomerRecord): CustomerDirectoryEntry {
+  return {
+    id: c.id,
+    name: c.name.slice(0, 120),
+    customerType: c.customerType,
+    village: c.village.slice(0, 100),
+    pincode: c.pincode.slice(0, 10),
+    active: c.active,
+    updatedAt: c.updatedAt
+  };
+}
+
+export async function fetchCustomerDirectory(): Promise<CustomerDirectoryEntry[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'customer_directory'), limit(500)));
+    return snap.docs.map((d) => d.data() as CustomerDirectoryEntry).filter((c) => c.active);
+  } catch {
+    return [];
+  }
+}
+
+export async function adminSyncCustomerDirectory(customers: CustomerRecord[]): Promise<void> {
+  const CHUNK = 400;
+  for (let i = 0; i < customers.length; i += CHUNK) {
+    const slice = customers.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    for (const c of slice) {
+      batch.set(doc(db, 'customer_directory', c.id), toDirectoryEntry(c), { merge: true });
+    }
+    await batch.commit();
+  }
+}
+
 export async function adminUpsertCustomer(customer: CustomerRecord, adminEmail: string): Promise<CustomerRecord> {
   const now = new Date().toISOString();
   const clean = sanitizeCustomerPayload(customer, now);
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'customers', clean.id), clean, { merge: true });
+    batch.set(doc(db, 'customer_directory', clean.id), toDirectoryEntry(clean), { merge: true });
     const audId = makeId('aud');
     batch.set(doc(db, 'audit_logs', audId), {
       id: audId,
@@ -1197,12 +1256,13 @@ export async function adminBulkImportCustomers(
   if (prepared.length === 0) return [];
 
   try {
-    const CHUNK = 400;
+    const CHUNK = 200;
     for (let i = 0; i < prepared.length; i += CHUNK) {
       const slice = prepared.slice(i, i + CHUNK);
       const batch = writeBatch(db);
       for (const rec of slice) {
         batch.set(doc(db, 'customers', rec.id), rec, { merge: true });
+        batch.set(doc(db, 'customer_directory', rec.id), toDirectoryEntry(rec), { merge: true });
       }
       if (i === 0) {
         const audId = makeId('aud');
@@ -1229,6 +1289,7 @@ export async function adminDeleteCustomer(id: string, adminEmail: string): Promi
     const batch = writeBatch(db);
     const now = new Date().toISOString();
     batch.delete(doc(db, 'customers', id));
+    batch.delete(doc(db, 'customer_directory', id));
     const audId = makeId('aud');
     batch.set(doc(db, 'audit_logs', audId), {
       id: audId,
@@ -1245,4 +1306,39 @@ export async function adminDeleteCustomer(id: string, adminEmail: string): Promi
   }
 }
 
+// ---- Admin: Auto-captured WhatsApp Buyer Leads ----
+export async function fetchWhatsAppLeads(): Promise<WhatsAppLeadRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'whatsapp_leads'), limit(500)));
+    return snap.docs
+      .map((d) => d.data() as WhatsAppLeadRecord)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  } catch (err) {
+    console.warn('Could not load whatsapp_leads:', err);
+    return [];
+  }
+}
 
+export async function adminImportPhonesToCustomers(
+  entries: { name: string; phone: string; customerType: 'REGULAR' | 'RANDOM'; village: string; pincode: string }[],
+  adminEmail: string
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  const rows = entries.map((e) => ({
+    name: e.name.trim().slice(0, 120) || 'ग्राहक',
+    phone: e.phone.trim().slice(0, 24),
+    customerType: e.customerType,
+    village: (e.village || 'डोंबिवली पूर्व').trim().slice(0, 100),
+    address: '',
+    pincode: (e.pincode || '421201').trim().slice(0, 10),
+    preferredProductId: '',
+    preferredProductName: 'देशी गीर गाय दूध',
+    dailyQty: 1,
+    packagingType: 'MILK_POUCH' as const,
+    paymentPreference: 'COD' as const,
+    active: true,
+    notes: 'ऑटो-सेव्ह (ऑर्डरमधून)'
+  }));
+  const imported = await adminBulkImportCustomers(rows, adminEmail);
+  return imported.length;
+}

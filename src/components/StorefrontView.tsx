@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Check, Heart, MapPin, Minus, Package, Plus, RefreshCw, Search, ShieldCheck, ShoppingBag, Sun, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, Heart, MapPin, MessageCircle, Minus, Package, Plus, RefreshCw, Search, ShieldCheck, ShoppingBag, Sun, Trash2 } from 'lucide-react';
 import {
   BusinessSettings,
   CategoryRecord,
+  CustomerDirectoryEntry,
+  CustomerType,
   LangCode,
   OrderRecord,
   PackagingCode,
@@ -14,6 +16,9 @@ import {
 } from '../lib/types';
 import { ASSETS, DOMBIVLI_VILLAGES, UNIT_OPTIONS } from '../lib/defaults';
 import { formatCategoryCode, formatINR, formatPackaging, getLocalizedDesc, getLocalizedName, tr, TRANSLATIONS } from '../lib/i18n';
+import { getOrCreateGuestId, loadLocalRandomCustomers, saveLocalRandomCustomer } from '../lib/guestSession';
+import { buildOrderBillMessage, buildWhatsAppShareUrl, buildWhatsAppUrl } from '../lib/whatsapp';
+import { VoiceField } from './VoiceInputButton';
 import { ProductVisual } from './ProductVisual';
 
 interface QuickOrderLine {
@@ -57,6 +62,7 @@ interface Props {
   packagingTypes: PackagingType[];
   settings: BusinessSettings;
   pincodes: ServiceablePincode[];
+  customerDirectory: CustomerDirectoryEntry[];
   wishlistIds: string[];
   user: { uid: string; email: string | null; displayName: string | null } | null;
   onSignIn: () => Promise<void>;
@@ -73,6 +79,7 @@ export const StorefrontView: React.FC<Props> = ({
   packagingTypes,
   settings,
   pincodes,
+  customerDirectory,
   wishlistIds,
   user,
   onSignIn,
@@ -103,12 +110,74 @@ export const StorefrontView: React.FC<Props> = ({
   const [selectedVillageId, setSelectedVillageId] = useState<string>('dombivli-east');
   const [pinCheck, setPinCheck] = useState('421201');
   const [pinResult, setPinResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('__NEW_RANDOM__');
+  const [qoCustomerType, setQoCustomerType] = useState<CustomerType>('RANDOM');
+  const [localRandomVersion, setLocalRandomVersion] = useState(0);
   const [qoName, setQoName] = useState(user?.displayName || '');
   const [qoPhone, setQoPhone] = useState('');
   const [qoAddress, setQoAddress] = useState('');
   const [qoPayment, setQoPayment] = useState<PaymentMethod>('COD');
   const [qoSubmitting, setQoSubmitting] = useState(false);
   const [qoFeedback, setQoFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [lastQuickOrder, setLastQuickOrder] = useState<OrderRecord | null>(null);
+
+  const localRandoms = useMemo(() => loadLocalRandomCustomers(), [localRandomVersion]);
+  const subscriberOptions = useMemo(
+    () => customerDirectory.filter((c) => c.customerType === 'REGULAR'),
+    [customerDirectory]
+  );
+  const randomOptions = useMemo(() => {
+    const dirRandoms = customerDirectory.filter((c) => c.customerType === 'RANDOM');
+    const existingNames = new Set(dirRandoms.map((c) => c.name.trim().toLowerCase()));
+    const extraLocal: CustomerDirectoryEntry[] = localRandoms
+      .filter((l) => !existingNames.has(l.name.trim().toLowerCase()))
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        customerType: 'RANDOM',
+        village: l.village,
+        pincode: l.pincode,
+        active: true,
+        updatedAt: ''
+      }));
+    return [...dirRandoms, ...extraLocal];
+  }, [customerDirectory, localRandoms]);
+
+  const handleSelectCustomerOption = (val: string) => {
+    setSelectedCustomerId(val);
+    if (val === '__NEW_RANDOM__') {
+      setQoCustomerType('RANDOM');
+      setQoPurchaseType('ONE_TIME');
+      setQoName('');
+      return;
+    }
+    const foundSub = subscriberOptions.find((c) => c.id === val);
+    if (foundSub) {
+      setQoCustomerType('REGULAR');
+      setQoPurchaseType('SUBSCRIPTION');
+      setQoName(foundSub.name);
+      setQoPayment('COD');
+      if (foundSub.pincode) setPinCheck(foundSub.pincode);
+      const matchVillage = DOMBIVLI_VILLAGES.find(
+        (v) => v.nameMr === foundSub.village || v.nameHi === foundSub.village || v.nameEn === foundSub.village || v.pincode === foundSub.pincode
+      );
+      if (matchVillage) setSelectedVillageId(matchVillage.id);
+      return;
+    }
+    const foundRand = randomOptions.find((c) => c.id === val);
+    if (foundRand) {
+      setQoCustomerType('RANDOM');
+      setQoPurchaseType('ONE_TIME');
+      setQoName(foundRand.name);
+      const localMatch = localRandoms.find((l) => l.id === val || l.name.toLowerCase() === foundRand.name.toLowerCase());
+      if (localMatch?.phone && !qoPhone) setQoPhone(localMatch.phone);
+      if (foundRand.pincode) setPinCheck(foundRand.pincode);
+      const matchVillage = DOMBIVLI_VILLAGES.find(
+        (v) => v.nameMr === foundRand.village || v.nameHi === foundRand.village || v.nameEn === foundRand.village || v.pincode === foundRand.pincode
+      );
+      if (matchVillage) setSelectedVillageId(matchVillage.id);
+    }
+  };
 
   const pkgMap = useMemo(
     () => Object.fromEntries(packagingTypes.map((p) => [p.id, p])) as Record<PackagingCode, PackagingType>,
@@ -194,16 +263,14 @@ export const StorefrontView: React.FC<Props> = ({
     setQoFeedback(null);
     if (activeOrderLines.length === 0) return;
 
-    if (!user) {
-      await onSignIn();
-      return;
-    }
-
-    const finalName = (qoName.trim() || user.displayName || '').trim();
-    if (!finalName || !qoPhone.trim() || !qoAddress.trim() || !pinCheck.trim()) {
+    const finalName = (qoName.trim() || user?.displayName || '').trim();
+    const isSubscriberBilling = qoCustomerType === 'REGULAR';
+    if (!finalName || (!isSubscriberBilling && (!qoPhone.trim() || !qoAddress.trim())) || !pinCheck.trim()) {
       setQoFeedback({
         ok: false,
-        text: tr(lang, 'कृपया नाव, मोबाईल नंबर, गाव/पिनकोड आणि पूर्ण पत्ता भरा.', 'कृपया नाम, मोबाइल, गांव/पिनकोड और पता भरें।', 'Please fill name, phone, village/PIN, and full address.')
+        text: isSubscriberBilling
+          ? tr(lang, 'कृपया सबस्क्रायबरचे नाव निवडा.', 'कृपया सब्सक्राइबर का नाम चुनें।', 'Please select a subscriber name.')
+          : tr(lang, 'कृपया नाव, मोबाईल नंबर, गाव/पिनकोड आणि पूर्ण पत्ता भरा.', 'कृपया नाम, मोबाइल, गांव/पिनकोड और पता भरें।', 'Please fill name, phone, village/PIN, and full address.')
       });
       return;
     }
@@ -286,20 +353,33 @@ export const StorefrontView: React.FC<Props> = ({
         // Fallback to identical client breakdown
       }
 
+      const isSubscriberBilling = qoCustomerType === 'REGULAR';
+      const linkedCustomerId = selectedCustomerId !== '__NEW_RANDOM__' && !selectedCustomerId.startsWith('local-')
+        ? selectedCustomerId
+        : '';
+      const resolvedVillageName = selectedVillage
+        ? (lang === 'mr' ? selectedVillage.nameMr : lang === 'hi' ? selectedVillage.nameHi : selectedVillage.nameEn)
+        : '';
+
       const newOrder: OrderRecord = {
         id: orderId,
         orderNumber,
-        userId: user.uid,
+        userId: user?.uid || getOrCreateGuestId(),
+        ...(linkedCustomerId ? { customerId: linkedCustomerId } : {}),
+        customerType: qoCustomerType,
+        billingMode: isSubscriberBilling ? 'ADD_TO_BILL' : 'IMMEDIATE',
         customerName: finalName.slice(0, 120),
         customerPhone: qoPhone.trim().slice(0, 20),
-        address: `${villagePrefix}${qoAddress.trim()}`.slice(0, 400),
+        address: (qoAddress.trim() ? `${villagePrefix}${qoAddress.trim()}` : `${resolvedVillageName} (${isSubscriberBilling ? 'Subscriber' : 'Random'})`).slice(0, 400),
         pincode: pinCheck.trim().slice(0, 10),
-        purchaseType: activeOrderLines.some((l) => l.purchaseType === 'SUBSCRIPTION') ? 'SUBSCRIPTION' : 'ONE_TIME',
-        paymentMethod: qoPayment,
-        paymentStatus: qoPayment === 'COD' ? 'COD_DUE' : 'PENDING',
+        purchaseType: isSubscriberBilling
+          ? 'SUBSCRIPTION'
+          : (activeOrderLines.some((l) => l.purchaseType === 'SUBSCRIPTION') ? 'SUBSCRIPTION' : 'ONE_TIME'),
+        paymentMethod: isSubscriberBilling ? 'COD' : qoPayment,
+        paymentStatus: isSubscriberBilling ? 'COD_DUE' : (qoPayment === 'COD' ? 'COD_DUE' : 'PENDING'),
         deliveryStatus: 'PLACED',
         deliveryMode: settings.deliveryMode,
-        deliveryInstructions: '',
+        deliveryInstructions: isSubscriberBilling ? 'ADD_TO_SUBSCRIBER_BILL' : '',
         productSubtotal,
         packagingCharges,
         bottleDeposits,
@@ -317,18 +397,30 @@ export const StorefrontView: React.FC<Props> = ({
       };
 
       await onQuickPlaceOrder(newOrder);
+      if (!isSubscriberBilling && finalName) {
+        saveLocalRandomCustomer(finalName, resolvedVillageName, pinCheck.trim(), qoPhone.trim());
+        setLocalRandomVersion((v) => v + 1);
+      }
+      setLastQuickOrder(newOrder);
       setQoLines([]);
       setQoQty(1);
       setQoAddress('');
       setQoConfirmOpen(false);
       setQoFeedback({
         ok: true,
-        text: tr(
-          lang,
-          `अभिनंदन! तुमची ऑर्डर (${orderNumber}) यशस्वीरित्या नोंदवली गेली आहे. एकूण देय: ${formatINR(finalPayable)}.`,
-          `बधाई! आपका ऑर्डर (${orderNumber}) सफलतापूर्वक दर्ज हो गया है। कुल राशि: ${formatINR(finalPayable)}।`,
-          `Order ${orderNumber} placed successfully! Total payable: ${formatINR(finalPayable)}.`
-        )
+        text: isSubscriberBilling
+          ? tr(
+              lang,
+              `ऑर्डर (${orderNumber}) नोंदवली! ${formatINR(finalPayable)} रक्कम ${finalName} यांच्या मासिक बिलिंगमध्ये जोडली गेली आहे.`,
+              `ऑर्डर (${orderNumber}) दर्ज! ${formatINR(finalPayable)} राशि ${finalName} के मासिक बिल में जोड़ी गई है।`,
+              `Order ${orderNumber} placed! ${formatINR(finalPayable)} added to ${finalName}'s subscriber billing.`
+            )
+          : tr(
+              lang,
+              `अभिनंदन! तुमची ऑर्डर (${orderNumber}) यशस्वीरित्या नोंदवली गेली आहे. एकूण देय: ${formatINR(finalPayable)}.`,
+              `बधाई! आपका ऑर्डर (${orderNumber}) सफलतापूर्वक दर्ज हो गया है। कुल राशि: ${formatINR(finalPayable)}।`,
+              `Order ${orderNumber} placed successfully! Total payable: ${formatINR(finalPayable)}.`
+            )
       });
     } catch (err) {
       setQoFeedback({
@@ -510,14 +602,14 @@ export const StorefrontView: React.FC<Props> = ({
       </section>
 
       {/* Section 2: Customer Quick Order Box (Select Product -> Unit -> Qty -> See Price -> Confirm Order) */}
-      <section id="quick-order" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-8 lg:-mt-12 relative z-10">
-        <div className="bg-[#FBF8F0] border border-[#C99A2E]/50 rounded-2xl p-5 sm:p-7 shadow-md space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E0D6BC] pb-3.5">
+      <section id="quick-order" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 -mt-6 sm:-mt-8 lg:-mt-12 relative z-10">
+        <div className="bg-[#FBF8F0] dark:bg-[#14211B] border border-[#C99A2E]/50 dark:border-[#2C4639] rounded-2xl p-4 sm:p-7 shadow-md space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E0D6BC] dark:border-[#24382E] pb-3.5">
             <div>
-              <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#163828]">
+              <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#163828] dark:text-[#8FD8B0]">
                 {tr(lang, 'थेट ऑर्डर करा (Quick Order)', 'सीधा ऑर्डर करें (Quick Order)', 'Quick Order')}
               </h2>
-              <p className="text-xs text-[#4A544E] mt-0.5">
+              <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-0.5">
                 {tr(
                   lang,
                   'उत्पादन, एकक आणि किती हवे ते निवडा — किंमत त्वरित पहा आणि येथूनच ऑर्डर कन्फर्म करा.',
@@ -527,7 +619,7 @@ export const StorefrontView: React.FC<Props> = ({
               </p>
             </div>
             {qoLines.length > 0 && (
-              <span className="text-xs font-medium text-[#163828] bg-[#163828]/10 px-3 py-1 rounded-lg">
+              <span className="text-xs font-medium text-[#163828] dark:text-[#8FD8B0] bg-[#163828]/10 dark:bg-[#1B2D24] px-3 py-1 rounded-lg">
                 {tr(lang, `निवडलेली उत्पादने: ${qoLines.length}`, `चुने गए उत्पाद: ${qoLines.length}`, `Selected Items: ${qoLines.length}`)}
               </span>
             )}
@@ -538,7 +630,7 @@ export const StorefrontView: React.FC<Props> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
               {/* 1. Product Name Only Dropdown */}
               <label className="lg:col-span-3 block text-xs">
-                <span className="text-[#163828] font-semibold block mb-1.5">
+                <span className="text-[#163828] dark:text-[#8FD8B0] font-semibold block mb-1.5">
                   {tr(lang, 'उत्पादन निवडा', 'उत्पाद चुनें', 'Select Product')}
                 </span>
                 <select
@@ -555,7 +647,7 @@ export const StorefrontView: React.FC<Props> = ({
                     }
                     setQoFeedback(null);
                   }}
-                  className="w-full px-3 py-2.5 bg-white border border-[#D4CBB4] rounded-lg text-sm font-medium text-[#161B18] focus:outline-none focus:border-[#163828]"
+                  className="w-full px-3 py-2.5 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-sm font-medium text-[#161B18] dark:text-[#F0EDE4] focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
                 >
                   {availableProducts.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -567,7 +659,7 @@ export const StorefrontView: React.FC<Props> = ({
 
               {/* 2. Separate Unit Dropdown */}
               <label className="lg:col-span-2 block text-xs">
-                <span className="text-[#163828] font-semibold block mb-1.5">
+                <span className="text-[#163828] dark:text-[#8FD8B0] font-semibold block mb-1.5">
                   {tr(lang, 'एकक निवडा', 'इकाई चुनें', 'Select Unit')}
                 </span>
                 <select
@@ -576,7 +668,7 @@ export const StorefrontView: React.FC<Props> = ({
                     setQoUnit(e.target.value);
                     setQoFeedback(null);
                   }}
-                  className="w-full px-3 py-2.5 bg-white border border-[#D4CBB4] rounded-lg text-sm font-medium text-[#161B18] focus:outline-none focus:border-[#163828]"
+                  className="w-full px-3 py-2.5 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-sm font-medium text-[#161B18] dark:text-[#F0EDE4] focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
                 >
                   {qoUnitOptions.map((u) => (
                     <option key={u.value} value={u.value}>
@@ -588,24 +680,24 @@ export const StorefrontView: React.FC<Props> = ({
 
               {/* 3. Quantity Stepper */}
               <div className="lg:col-span-2 text-xs">
-                <span className="text-[#163828] font-semibold block mb-1.5">
+                <span className="text-[#163828] dark:text-[#8FD8B0] font-semibold block mb-1.5">
                   {tr(lang, 'किती (प्रमाण)', 'कितना (मात्रा)', 'Quantity')}
                 </span>
-                <div className="flex items-center justify-between bg-white border border-[#D4CBB4] rounded-lg overflow-hidden h-[42px]">
+                <div className="flex items-center justify-between bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl overflow-hidden h-[42px]">
                   <button
                     type="button"
                     onClick={() => setQoQty((q) => Math.max(1, q - 1))}
                     aria-label={tr(lang, 'प्रमाण कमी करा', 'मात्रा कम करें', 'Decrease quantity')}
-                    className="w-10 h-full flex items-center justify-center hover:bg-[#F5F1E6] cursor-pointer"
+                    className="w-11 h-full flex items-center justify-center text-[#161B18] dark:text-[#F0EDE4] hover:bg-[#F5F1E6] dark:hover:bg-[#1B2D24] cursor-pointer"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <span className="font-mono text-sm font-semibold tabular-nums text-[#161B18]">{qoQty}</span>
+                  <span className="font-mono text-sm font-semibold tabular-nums text-[#161B18] dark:text-[#F0EDE4]">{qoQty}</span>
                   <button
                     type="button"
                     onClick={() => setQoQty((q) => Math.min(20, q + 1))}
                     aria-label={tr(lang, 'प्रमाण वाढवा', 'मात्रा बढ़ाएं', 'Increase quantity')}
-                    className="w-10 h-full flex items-center justify-center hover:bg-[#F5F1E6] cursor-pointer"
+                    className="w-11 h-full flex items-center justify-center text-[#161B18] dark:text-[#F0EDE4] hover:bg-[#F5F1E6] dark:hover:bg-[#1B2D24] cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -614,13 +706,13 @@ export const StorefrontView: React.FC<Props> = ({
 
               {/* 4. Purchase Type */}
               <label className="lg:col-span-2 block text-xs">
-                <span className="text-[#163828] font-semibold block mb-1.5">
+                <span className="text-[#163828] dark:text-[#8FD8B0] font-semibold block mb-1.5">
                   {tr(lang, 'खरेदी प्रकार', 'खरीद प्रकार', 'Purchase Type')}
                 </span>
                 <select
                   value={effectiveQoPurchaseType}
                   onChange={(e) => setQoPurchaseType(e.target.value as PurchaseType)}
-                  className="w-full px-3 py-2.5 bg-white border border-[#D4CBB4] rounded-lg text-sm text-[#161B18] focus:outline-none focus:border-[#163828]"
+                  className="w-full px-3 py-2.5 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-sm text-[#161B18] dark:text-[#F0EDE4] focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
                 >
                   <option value="ONE_TIME">{t.oneTime}</option>
                   {qoProduct.subscriptionEnabled && (
@@ -631,13 +723,13 @@ export const StorefrontView: React.FC<Props> = ({
 
               {/* 5. Packaging */}
               <label className="lg:col-span-3 block text-xs">
-                <span className="text-[#163828] font-semibold block mb-1.5">
+                <span className="text-[#163828] dark:text-[#8FD8B0] font-semibold block mb-1.5">
                   {tr(lang, 'पॅकिंग निवडा', 'पैकिंग चुनें', 'Packaging')}
                 </span>
                 <select
                   value={effectiveQoPkg}
                   onChange={(e) => setQoPackaging(e.target.value as PackagingCode)}
-                  className="w-full px-3 py-2.5 bg-white border border-[#D4CBB4] rounded-lg text-sm text-[#161B18] focus:outline-none focus:border-[#163828]"
+                  className="w-full px-3 py-2.5 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-sm text-[#161B18] dark:text-[#F0EDE4] focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
                 >
                   {qoProduct.supportedPackaging.map((pkgCode) => {
                     const info = pkgMap[pkgCode];
@@ -656,9 +748,9 @@ export const StorefrontView: React.FC<Props> = ({
 
           {/* Selected Item Live Price Preview + Multi-Item List */}
           {qoLines.length > 0 && (
-            <div className="bg-white border border-[#E0D6BC] rounded-xl overflow-hidden">
+            <div className="bg-white dark:bg-[#0F1A14] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#F5F1E6] text-[#4A544E] border-b border-[#E0D6BC]">
+                <thead className="bg-[#F5F1E6] dark:bg-[#1B2D24] text-[#4A544E] dark:text-[#B2BDB7] border-b border-[#E0D6BC] dark:border-[#24382E]">
                   <tr>
                     <th className="py-2 px-3">{tr(lang, 'निवडलेले उत्पादन', 'चुना गया उत्पाद', 'Item')}</th>
                     <th className="py-2 px-3">{tr(lang, 'एकक', 'इकाई', 'Unit')}</th>
@@ -667,12 +759,12 @@ export const StorefrontView: React.FC<Props> = ({
                     <th className="py-2 px-3 text-right">{tr(lang, 'काढा', 'हटाएं', 'Remove')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EFECE2]">
+                <tbody className="divide-y divide-[#EFECE2] dark:divide-[#1E2F26] text-[#161B18] dark:text-[#F0EDE4]">
                   {qoLines.map((l) => (
                     <tr key={l.key}>
-                      <td className="py-2 px-3 font-medium text-[#161B18]">
+                      <td className="py-2 px-3 font-medium">
                         {getLocalizedName(l.product, lang)}
-                        <span className="text-[#6A746E] font-normal ml-1.5">
+                        <span className="text-[#6A746E] dark:text-[#8A9991] font-normal ml-1.5">
                           ({formatPackaging(l.packagingType, lang)})
                         </span>
                       </td>
@@ -686,7 +778,7 @@ export const StorefrontView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setQoLines((prev) => prev.filter((x) => x.key !== l.key))}
-                          className="text-[#991B1B] p-1 cursor-pointer"
+                          className="text-[#991B1B] dark:text-[#FCA5A5] p-1 cursor-pointer"
                           aria-label={tr(lang, 'काढा', 'हटाएं', 'Remove')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -700,39 +792,39 @@ export const StorefrontView: React.FC<Props> = ({
           )}
 
           {/* Price Strip & Actions */}
-          <div className="bg-white border border-[#E0D6BC] rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="bg-white dark:bg-[#0F1A14] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1 text-xs">
               {qoLines.length === 0 && currentLine ? (
-                <p className="text-[#4A544E]">
-                  <strong className="text-[#161B18] text-sm">{getLocalizedName(currentLine.product, lang)}</strong>
+                <p className="text-[#4A544E] dark:text-[#B2BDB7]">
+                  <strong className="text-[#161B18] dark:text-[#F0EDE4] text-sm">{getLocalizedName(currentLine.product, lang)}</strong>
                   {' · '}{currentLine.unitLabel} × <span className="font-mono font-semibold">{currentLine.quantity}</span>
                   {' · '}{tr(lang, 'दर', 'दर', 'Rate')}: <span className="font-mono font-semibold">{formatINR(currentLine.unitPrice)}</span>
                 </p>
               ) : (
-                <p className="text-[#4A544E]">
+                <p className="text-[#4A544E] dark:text-[#B2BDB7]">
                   {tr(lang, `${qoLines.length} निवडलेल्या वस्तूंची एकत्रित किंमत`, `${qoLines.length} चुनी गई वस्तुओं की कुल कीमत`, `Combined total for ${qoLines.length} selected items`)}
                 </p>
               )}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#4A544E]">
-                <span>{tr(lang, 'वस्तूंची किंमत', 'वस्तु कीमत', 'Items')}: <strong className="font-mono tabular-nums text-[#161B18]">{formatINR(qoSubtotal)}</strong></span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#4A544E] dark:text-[#B2BDB7]">
+                <span>{tr(lang, 'वस्तूंची किंमत', 'वस्तु कीमत', 'Items')}: <strong className="font-mono tabular-nums text-[#161B18] dark:text-[#F0EDE4]">{formatINR(qoSubtotal)}</strong></span>
                 {qoDeposits > 0 && (
-                  <span className="text-[#92400E]">{t.bottleDeposit}: <strong className="font-mono tabular-nums">+ {formatINR(qoDeposits)}</strong></span>
+                  <span className="text-[#92400E] dark:text-[#E8C56C]">{t.bottleDeposit}: <strong className="font-mono tabular-nums">+ {formatINR(qoDeposits)}</strong></span>
                 )}
                 {qoTaxes > 0 && (
                   <span>{t.taxes}: <strong className="font-mono tabular-nums">+ {formatINR(qoTaxes)}</strong></span>
                 )}
                 <span>{t.deliveryCharges}: <strong className="font-mono tabular-nums">{qoDeliveryFee === 0 ? t.free : `+ ${formatINR(qoDeliveryFee)}`}</strong></span>
-                <span className="text-sm font-semibold text-[#163828]">
+                <span className="text-sm font-semibold text-[#163828] dark:text-[#8FD8B0]">
                   {tr(lang, 'एकूण किंमत', 'कुल कीमत', 'Total')}: <strong className="font-mono text-lg tabular-nums">{formatINR(qoGrandTotal)}</strong>
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={handleAddQuickLine}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#EFECE2] text-[#161B18] text-xs font-semibold rounded-lg hover:bg-[#E0D6BC] cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-[#EFECE2] dark:bg-[#1B2D24] text-[#161B18] dark:text-[#F0EDE4] text-xs font-semibold rounded-xl hover:bg-[#E0D6BC] dark:hover:bg-[#24382E] cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {tr(lang, 'अजून वस्तू जोडा', 'और वस्तु जोड़ें', 'Add Item to List')}
@@ -748,7 +840,7 @@ export const StorefrontView: React.FC<Props> = ({
                     setTimeout(() => setJustAdded((cur) => (cur === 'quick-bar' ? null : cur)), 1200);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 border border-[#163828] text-[#163828] text-xs font-semibold rounded-lg hover:bg-[#163828]/5 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 border border-[#163828] dark:border-[#8FD8B0]/60 text-[#163828] dark:text-[#8FD8B0] text-xs font-semibold rounded-xl hover:bg-[#163828]/5 dark:hover:bg-[#1B2D24] cursor-pointer whitespace-nowrap"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 {justAdded === 'quick-bar' ? t.added : tr(lang, 'बॅगमध्ये जोडा', 'बैग में जोड़ें', 'Add to Bag')}
@@ -760,7 +852,7 @@ export const StorefrontView: React.FC<Props> = ({
                   setQoFeedback(null);
                   if (!qoName && user?.displayName) setQoName(user.displayName);
                 }}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#163828] text-white text-xs font-semibold rounded-lg hover:bg-[#1F4B36] cursor-pointer whitespace-nowrap"
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 px-5 py-3 sm:py-2.5 bg-[#163828] dark:bg-[#23543D] text-white text-xs font-semibold rounded-xl hover:bg-[#1F4B36] dark:hover:bg-[#2B664A] cursor-pointer whitespace-nowrap"
               >
                 {tr(lang, 'ऑर्डर कन्फर्म करा', 'ऑर्डर कन्फर्म करें', 'Confirm Order')}
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -770,33 +862,123 @@ export const StorefrontView: React.FC<Props> = ({
 
           {/* Inline Delivery & Order Confirmation Form */}
           {qoConfirmOpen && (
-            <form onSubmit={handleQuickSubmitOrder} className="bg-white border border-[#163828]/30 rounded-xl p-5 space-y-4 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE2] pb-2.5">
-                <h3 className="text-sm font-semibold text-[#163828]">
+            <form onSubmit={handleQuickSubmitOrder} className="bg-white dark:bg-[#0F1A14] border border-[#163828]/30 dark:border-[#2C4639] rounded-xl p-4 sm:p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE2] dark:border-[#1E2F26] pb-2.5">
+                <h3 className="text-sm font-semibold text-[#163828] dark:text-[#8FD8B0]">
                   {tr(lang, 'डिलिव्हरी तपशील भरा व ऑर्डर प्लेस करा', 'डिलीवरी विवरण भरें और ऑर्डर करें', 'Enter Delivery Details & Place Order')}
                 </h3>
-                <span className="font-mono font-semibold text-[#163828]">
+                <span className="font-mono font-semibold text-[#163828] dark:text-[#8FD8B0]">
                   {tr(lang, 'एकूण देय', 'कुल देय', 'Total Payable')}: {formatINR(qoGrandTotal)}
                 </span>
               </div>
 
+              {/* Customer Name Dropdown + Auto-Selected Subscriber / Random Toggle */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3.5 rounded-xl bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E]">
+                <label className="md:col-span-6 block">
+                  <span className="block font-medium text-[#4A544E] dark:text-[#B2BDB7] mb-1">
+                    {tr(lang, 'ग्राहकाचे नाव निवडा (सबस्क्रायबर / रँडम)', 'ग्राहक का नाम चुनें (सब्सक्राइबर / रैंडम)', 'Select Customer (Subscriber / Random)')}
+                  </span>
+                  <select
+                    value={selectedCustomerId}
+                    onChange={(e) => handleSelectCustomerOption(e.target.value)}
+                    className="w-full px-3 py-2.5 border border-[#D4CBB4] dark:border-[#24382E] rounded-lg bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] text-xs"
+                  >
+                    <option value="__NEW_RANDOM__">
+                      {tr(lang, '+ नवीन रँडम ग्राहक (नाव खाली लिहा)', '+ नया रैंडम ग्राहक (नाम नीचे लिखें)', '+ New Random Customer (Type name below)')}
+                    </option>
+                    {subscriberOptions.length > 0 && (
+                      <optgroup label={tr(lang, 'सबस्क्रायबर (नियमित ग्राहक)', 'सब्सक्राइबर (नियमित ग्राहक)', 'Subscribers (Regular)')}>
+                        {subscriberOptions.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}{c.village ? ` · ${c.village}` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {randomOptions.length > 0 && (
+                      <optgroup label={tr(lang, 'जतन केलेले रँडम ग्राहक', 'सहेजे गए रैंडम ग्राहक', 'Saved Random Customers')}>
+                        {randomOptions.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}{c.village ? ` · ${c.village}` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
+
+                <div className="md:col-span-6 flex flex-col justify-end">
+                  <span className="block font-medium text-[#4A544E] dark:text-[#B2BDB7] mb-1">
+                    {tr(lang, 'ग्राहक प्रकार (आपोआप निवडला जातो)', 'ग्राहक प्रकार (स्वतः चुना जाता है)', 'Customer Type (Auto-selected)')}
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQoCustomerType('REGULAR');
+                        setQoPurchaseType('SUBSCRIPTION');
+                        setQoPayment('COD');
+                      }}
+                      className={`py-2.5 px-3 rounded-lg font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                        qoCustomerType === 'REGULAR'
+                          ? 'bg-[#163828] dark:bg-[#23543D] text-white border-[#163828] dark:border-[#23543D]'
+                          : 'bg-white dark:bg-[#0F1A14] text-[#4A544E] dark:text-[#B2BDB7] border-[#D4CBB4] dark:border-[#24382E]'
+                      }`}
+                    >
+                      {tr(lang, 'सबस्क्रायबर', 'सब्सक्राइबर', 'Subscriber')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQoCustomerType('RANDOM');
+                        setQoPurchaseType('ONE_TIME');
+                      }}
+                      className={`py-2.5 px-3 rounded-lg font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                        qoCustomerType === 'RANDOM'
+                          ? 'bg-[#92400E] text-white border-[#92400E]'
+                          : 'bg-white dark:bg-[#0F1A14] text-[#4A544E] dark:text-[#B2BDB7] border-[#D4CBB4] dark:border-[#24382E]'
+                      }`}
+                    >
+                      {tr(lang, 'रँडम ग्राहक', 'रैंडम ग्राहक', 'Random')}
+                    </button>
+                  </div>
+                </div>
+
+                {qoCustomerType === 'REGULAR' && (
+                  <p className="md:col-span-12 text-[#166534] dark:text-[#8FD8B0] bg-[#ECFDF5] dark:bg-[#112A1F] border border-[#A7F3D0] dark:border-[#1E563B] rounded-md px-3 py-2 font-medium">
+                    {tr(
+                      lang,
+                      'सबस्क्रायबर निवडले आहे — या ऑर्डरचे बिल थेट त्यांच्या मासिक बिलिंगमध्ये जोडले जाईल (सबस्क्रिप्शन दराने).',
+                      'सब्सक्राइबर चुना गया है — इस ऑर्डर का बिल सीधे उनके मासिक बिलिंग में जोड़ा जाएगा।',
+                      'Subscriber selected — this order will be added directly to their monthly billing at subscriber rate.'
+                    )}
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={qoName}
-                  onChange={(e) => setQoName(e.target.value)}
-                  placeholder={tr(lang, 'तुमचे नाव *', 'आपका नाम *', 'Full Name *')}
-                  className="px-3 py-2.5 border border-[#D4CBB4] rounded-lg"
-                />
-                <input
-                  type="tel"
-                  required
-                  value={qoPhone}
-                  onChange={(e) => setQoPhone(e.target.value)}
-                  placeholder={tr(lang, 'मोबाईल नंबर *', 'मोबाइल नंबर *', 'Mobile Number *')}
-                  className="px-3 py-2.5 border border-[#D4CBB4] rounded-lg font-mono"
-                />
+                <VoiceField lang={lang} value={qoName} onChangeText={setQoName} mode="replace">
+                  <input
+                    type="text"
+                    required
+                    value={qoName}
+                    onChange={(e) => setQoName(e.target.value)}
+                    placeholder={tr(lang, 'ग्राहकाचे नाव *', 'ग्राहक का नाम *', 'Customer Name *')}
+                    className="w-full pl-3 pr-9 py-2.5 bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-lg"
+                  />
+                </VoiceField>
+                <VoiceField lang={lang} value={qoPhone} onChangeText={(v) => setQoPhone(v.replace(/[^0-9+\-\s]/g, ''))} mode="replace">
+                  <input
+                    type="tel"
+                    required={qoCustomerType === 'RANDOM'}
+                    value={qoPhone}
+                    onChange={(e) => setQoPhone(e.target.value)}
+                    placeholder={qoCustomerType === 'REGULAR'
+                      ? tr(lang, 'WhatsApp मोबाईल (ऐच्छिक)', 'WhatsApp मोबाइल (वैकल्पिक)', 'WhatsApp Mobile (optional)')
+                      : tr(lang, 'WhatsApp मोबाईल *', 'WhatsApp मोबाइल *', 'WhatsApp Mobile *')}
+                    className="w-full pl-3 pr-9 py-2.5 bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-lg font-mono"
+                  />
+                </VoiceField>
                 <select
                   value={selectedVillageId}
                   onChange={(e) => {
@@ -809,7 +991,7 @@ export const StorefrontView: React.FC<Props> = ({
                     }
                   }}
                   aria-label={tr(lang, 'डोंबिवली परिसरातील गाव निवडा', 'डोंबिवली क्षेत्र का गांव चुनें', 'Select Dombivli nearby village')}
-                  className="px-3 py-2.5 border border-[#D4CBB4] rounded-lg bg-white"
+                  className="px-3 py-2.5 border border-[#D4CBB4] dark:border-[#24382E] rounded-lg bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4]"
                 >
                   {DOMBIVLI_VILLAGES.map((v) => (
                     <option key={v.id} value={v.id}>
@@ -824,65 +1006,91 @@ export const StorefrontView: React.FC<Props> = ({
                   value={pinCheck}
                   onChange={(e) => setPinCheck(e.target.value)}
                   placeholder={tr(lang, 'पिनकोड *', 'पिनकोड *', 'PIN Code *')}
-                  className="px-3 py-2.5 border border-[#D4CBB4] rounded-lg font-mono"
+                  className="px-3 py-2.5 bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-lg font-mono"
                 />
-                <input
-                  type="text"
-                  required
-                  value={qoAddress}
-                  onChange={(e) => setQoAddress(e.target.value)}
-                  placeholder={tr(lang, 'फ्लॅट, इमारत, सोसायटी, रस्ता *', 'फ्लैट, बिल्डिंग, सोसायटी, पता *', 'Flat, Building, Society *')}
-                  className="sm:col-span-2 px-3 py-2.5 border border-[#D4CBB4] rounded-lg"
-                />
+                <VoiceField lang={lang} value={qoAddress} onChangeText={setQoAddress} className="sm:col-span-2">
+                  <input
+                    type="text"
+                    required={qoCustomerType === 'RANDOM'}
+                    value={qoAddress}
+                    onChange={(e) => setQoAddress(e.target.value)}
+                    placeholder={qoCustomerType === 'REGULAR'
+                      ? tr(lang, 'पत्ता (ऐच्छिक — जतन केलेला पत्ता वापरला जाईल)', 'पता (वैकल्पिक — सहेजा हुआ पता उपयोग होगा)', 'Address (optional — saved address used)')
+                      : tr(lang, 'फ्लॅट, इमारत, सोसायटी, रस्ता *', 'फ्लैट, बिल्डिंग, सोसायटी, पता *', 'Flat, Building, Society *')}
+                    className="w-full pl-3 pr-9 py-2.5 bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-lg"
+                  />
+                </VoiceField>
                 <select
-                  value={qoPayment}
+                  value={qoCustomerType === 'REGULAR' ? 'COD' : qoPayment}
+                  disabled={qoCustomerType === 'REGULAR'}
                   onChange={(e) => setQoPayment(e.target.value as PaymentMethod)}
-                  className="px-3 py-2.5 border border-[#D4CBB4] rounded-lg bg-white"
+                  className="px-3 py-2.5 border border-[#D4CBB4] dark:border-[#24382E] rounded-lg bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] disabled:bg-[#F3F1EC] dark:disabled:bg-[#1B2D24]"
                 >
-                  <option value="COD">{t.cod}</option>
-                  <option value="ONLINE_UPI">{t.onlineUpi}</option>
+                  {qoCustomerType === 'REGULAR' ? (
+                    <option value="COD">{tr(lang, 'मासिक बिलिंगमध्ये जमा', 'मासिक बिल में जोड़ें', 'Add to Monthly Bill')}</option>
+                  ) : (
+                    <>
+                      <option value="COD">{t.cod}</option>
+                      <option value="ONLINE_UPI">{t.onlineUpi}</option>
+                    </>
+                  )}
                 </select>
                 <button
                   type="submit"
                   disabled={qoSubmitting}
-                  className="px-5 py-2.5 bg-[#C99A2E] text-[#10291D] font-semibold rounded-lg hover:bg-[#D8AB3E] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  className="px-5 py-3 sm:py-2.5 bg-[#C99A2E] text-[#10291D] font-semibold rounded-xl hover:bg-[#D8AB3E] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
-                  {!user
-                    ? t.signIn
-                    : qoSubmitting
+                  {qoSubmitting
                     ? tr(lang, 'ऑर्डर नोंदवत आहे…', 'ऑर्डर दर्ज हो रहा है…', 'Placing Order…')
+                    : qoCustomerType === 'REGULAR'
+                    ? tr(lang, `बिलिंगमध्ये जोडा · ${formatINR(qoGrandTotal)}`, `बिल में जोड़ें · ${formatINR(qoGrandTotal)}`, `Add to Bill · ${formatINR(qoGrandTotal)}`)
                     : tr(lang, `ऑर्डर प्लेस करा · ${formatINR(qoGrandTotal)}`, `ऑर्डर करें · ${formatINR(qoGrandTotal)}`, `Place Order · ${formatINR(qoGrandTotal)}`)}
                 </button>
               </div>
 
               {pinResult && (
-                <p className={pinResult.ok ? 'text-[#166534]' : 'text-[#991B1B]'}>{pinResult.text}</p>
+                <p className={pinResult.ok ? 'text-[#166534] dark:text-[#8FD8B0]' : 'text-[#991B1B] dark:text-[#FCA5A5]'}>{pinResult.text}</p>
               )}
             </form>
           )}
 
           {qoFeedback && (
             <div
-              className={`text-xs px-4 py-3 rounded-lg border ${
+              className={`text-xs px-4 py-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                 qoFeedback.ok
-                  ? 'bg-[#ECFDF5] text-[#166534] border-[#A7F3D0]'
-                  : 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                  ? 'bg-[#ECFDF5] dark:bg-[#112A1F] text-[#166534] dark:text-[#8FD8B0] border-[#A7F3D0] dark:border-[#1E563B]'
+                  : 'bg-[#FEF2F2] dark:bg-[#2F1616] text-[#991B1B] dark:text-[#FCA5A5] border-[#FECACA] dark:border-[#5C2323]'
               }`}
             >
-              {qoFeedback.text}
+              <span>{qoFeedback.text}</span>
+              {qoFeedback.ok && lastQuickOrder && (() => {
+                const msg = buildOrderBillMessage(lastQuickOrder, settings, lang);
+                const waUrl = buildWhatsAppUrl(lastQuickOrder.customerPhone, msg) || buildWhatsAppShareUrl(msg);
+                return (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#15803D] text-white font-semibold rounded-lg hover:bg-[#166534] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    {tr(lang, 'बिल थेट WhatsApp वर पाठवा', 'बिल सीधे WhatsApp पर भेजें', 'Send Bill on WhatsApp')}
+                  </a>
+                );
+              })()}
             </div>
           )}
         </div>
       </section>
 
       {/* Section 3: Editable Product Categories + Dual Pricing Catalog */}
-      <section id="catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      <section id="catalog" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] tracking-tight">
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#F0EDE4] tracking-tight">
               {t.dualPricingTitle}
             </h2>
-            <p className="text-sm text-[#4A544E] mt-1">
+            <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mt-1">
               {tr(
                 lang,
                 'एकदा खरेदी किंवा सबस्क्रिप्शन दर निवडा आणि उपलब्ध पॅकिंग पहा.',
@@ -891,24 +1099,24 @@ export const StorefrontView: React.FC<Props> = ({
               )}
             </p>
           </div>
-          <div className="relative w-full md:w-72">
-            <Search className="w-4 h-4 text-[#6A746E] absolute left-3 top-1/2 -translate-y-1/2" />
+          <VoiceField lang={lang} value={searchQuery} onChangeText={setSearchQuery} mode="replace" className="w-full md:w-72">
+            <Search className="w-4 h-4 text-[#6A746E] dark:text-[#8A9991] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={tr(lang, 'उत्पादन शोधा...', 'उत्पाद खोजें...', 'Search products...')}
-              className="w-full pl-9 pr-3 py-2 bg-white border border-[#D4CBB4] rounded-lg text-xs focus:outline-none focus:border-[#163828]"
+              className="w-full pl-9 pr-9 py-2.5 bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-xs focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
             />
-          </div>
+          </VoiceField>
         </div>
 
         {/* 8 Editable Category Tabs */}
-        <div className="flex items-center gap-1.5 p-1.5 bg-[#EFECE2] rounded-xl overflow-x-auto">
+        <div className="flex items-center gap-1.5 p-1.5 bg-[#EFECE2] dark:bg-[#14211B] border border-transparent dark:border-[#24382E] rounded-xl overflow-x-auto no-scrollbar">
           <button
             onClick={() => setCategory('ALL')}
             className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              category === 'ALL' ? 'bg-[#163828] text-white' : 'text-[#4A544E] hover:text-[#161B18]'
+              category === 'ALL' ? 'bg-[#163828] dark:bg-[#23543D] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7] hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
             }`}
           >
             {t.categoryAll}
@@ -918,7 +1126,7 @@ export const StorefrontView: React.FC<Props> = ({
               key={cat.id}
               onClick={() => setCategory(cat.slug)}
               className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                category === cat.slug ? 'bg-[#163828] text-white' : 'text-[#4A544E] hover:text-[#161B18]'
+                category === cat.slug ? 'bg-[#163828] dark:bg-[#23543D] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7] hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
               }`}
             >
               {getLocalizedName(cat, lang)}
@@ -927,7 +1135,7 @@ export const StorefrontView: React.FC<Props> = ({
         </div>
 
         {activeProducts.length === 0 ? (
-          <div className="bg-white border border-[#E2DED5] rounded-xl p-12 text-center text-sm text-[#6A746E]">
+          <div className="bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-2xl p-12 text-center text-sm text-[#6A746E] dark:text-[#8A9991]">
             {tr(
               lang,
               'तुमच्या शोधानुसार कोणतेही उत्पादन सापडले नाही. कृपया शोध रिकामा करून पुन्हा पहा.',
@@ -936,7 +1144,7 @@ export const StorefrontView: React.FC<Props> = ({
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-8">
             {activeProducts.map((product) => {
               const { pType, pkg } = getProductSelection(product);
               const activeUnitPrice = pType === 'SUBSCRIPTION' ? product.subscriptionPrice : product.oneTimePrice;
@@ -950,39 +1158,39 @@ export const StorefrontView: React.FC<Props> = ({
               return (
                 <article
                   key={product.id}
-                  className="flex flex-col bg-white border border-[#E0D6BC] rounded-xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5"
+                  className="flex flex-col bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-2xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5"
                 >
-                  <div className="relative aspect-[4/3] w-full bg-[#EFECE2] overflow-hidden">
+                  <div className="relative aspect-[4/3] w-full bg-[#EFECE2] dark:bg-[#0F1A14] overflow-hidden">
                     <ProductVisual product={product} alt={getLocalizedName(product, lang)} />
                     <button
                       type="button"
                       onClick={() => onToggleWishlist(product.id)}
                       aria-label={isSaved ? tr(lang, 'विशलिस्ट मधून काढा', 'पसंदीदा से हटाएं', 'Remove from wishlist') : tr(lang, 'विशलिस्ट मध्ये जतन करा', 'पसंदीदा में सहेजें', 'Save to wishlist')}
-                      className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 flex items-center justify-center border border-[#E0D6BC] hover:bg-white cursor-pointer"
+                      className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/90 dark:bg-[#14211B]/90 flex items-center justify-center border border-[#E0D6BC] dark:border-[#24382E] hover:bg-white dark:hover:bg-[#1B2D24] cursor-pointer"
                     >
-                      <Heart className={`w-4 h-4 ${isSaved ? 'fill-[#991B1B] text-[#991B1B]' : 'text-[#4A544E]'}`} />
+                      <Heart className={`w-4 h-4 ${isSaved ? 'fill-[#991B1B] text-[#991B1B] dark:fill-[#F87171] dark:text-[#F87171]' : 'text-[#4A544E] dark:text-[#B2BDB7]'}`} />
                     </button>
                   </div>
 
-                  <div className="flex-1 flex flex-col p-5">
-                    <div className="flex items-center justify-between text-xs text-[#6A746E] mb-1.5">
+                  <div className="flex-1 flex flex-col p-4 sm:p-5">
+                    <div className="flex items-center justify-between text-xs text-[#6A746E] dark:text-[#8A9991] mb-1.5">
                       <span>{formatCategoryCode(product.category, lang)}</span>
                       <span className="font-mono tabular-nums">{product.variantLabel}</span>
                     </div>
 
-                    <h3 className="text-lg font-semibold text-[#161B18] leading-snug">
+                    <h3 className="text-lg font-semibold text-[#161B18] dark:text-[#F0EDE4] leading-snug">
                       {getLocalizedName(product, lang)}
                     </h3>
-                    <p className="text-xs text-[#4A544E] mt-1 mb-4 line-clamp-2 min-h-[2.25rem]">
+                    <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1 mb-4 line-clamp-2 min-h-[2.25rem]">
                       {getLocalizedDesc(product, lang)}
                     </p>
 
-                    <div className="flex items-baseline justify-between pb-3 mb-3 border-b border-[#EFECE2] text-xs">
-                      <span className="text-[#4A544E]">
-                        {t.oneTime}: <strong className="font-mono text-[#161B18] tabular-nums">{formatINR(product.oneTimePrice)}</strong>
+                    <div className="flex items-baseline justify-between pb-3 mb-3 border-b border-[#EFECE2] dark:border-[#1E2F26] text-xs">
+                      <span className="text-[#4A544E] dark:text-[#B2BDB7]">
+                        {t.oneTime}: <strong className="font-mono text-[#161B18] dark:text-[#F0EDE4] tabular-nums">{formatINR(product.oneTimePrice)}</strong>
                       </span>
                       {product.subscriptionEnabled && (
-                        <span className="text-[#166534]">
+                        <span className="text-[#166534] dark:text-[#8FD8B0]">
                           {t.subscription}: <strong className="font-mono tabular-nums">{formatINR(product.subscriptionPrice)}</strong>
                           {savings > 0 ? ` (${t.save} ${formatINR(savings)})` : ''}
                         </span>
@@ -990,12 +1198,12 @@ export const StorefrontView: React.FC<Props> = ({
                     </div>
 
                     <div className="mb-3">
-                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F1E6] rounded-lg">
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F1E6] dark:bg-[#0F1A14] rounded-xl">
                         <button
                           type="button"
                           onClick={() => setSelectedType((prev) => ({ ...prev, [product.id]: 'ONE_TIME' }))}
-                          className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                            pType === 'ONE_TIME' ? 'bg-white text-[#161B18] shadow-sm' : 'text-[#4A544E]'
+                          className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                            pType === 'ONE_TIME' ? 'bg-white dark:bg-[#1B2D24] text-[#161B18] dark:text-[#F0EDE4] shadow-sm' : 'text-[#4A544E] dark:text-[#8A9991]'
                           }`}
                         >
                           {t.oneTime}
@@ -1004,12 +1212,12 @@ export const StorefrontView: React.FC<Props> = ({
                           type="button"
                           disabled={!product.subscriptionEnabled}
                           onClick={() => setSelectedType((prev) => ({ ...prev, [product.id]: 'SUBSCRIPTION' }))}
-                          className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          className={`py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                             !product.subscriptionEnabled
-                              ? 'text-[#A0A7A2] cursor-not-allowed'
+                              ? 'text-[#A0A7A2] dark:text-[#4D5D55] cursor-not-allowed'
                               : pType === 'SUBSCRIPTION'
-                              ? 'bg-[#163828] text-white shadow-sm cursor-pointer'
-                              : 'text-[#4A544E] cursor-pointer'
+                              ? 'bg-[#163828] dark:bg-[#23543D] text-white shadow-sm cursor-pointer'
+                              : 'text-[#4A544E] dark:text-[#8A9991] cursor-pointer'
                           }`}
                         >
                           {t.subscription}
@@ -1028,14 +1236,14 @@ export const StorefrontView: React.FC<Props> = ({
                             key={pkgCode}
                             type="button"
                             onClick={() => setSelectedPkg((prev) => ({ ...prev, [product.id]: pkgCode }))}
-                            className={`flex-1 min-w-[115px] px-2.5 py-2 text-left rounded-lg border text-xs transition-colors cursor-pointer ${
+                            className={`flex-1 min-w-[115px] px-2.5 py-2 text-left rounded-xl border text-xs transition-colors cursor-pointer ${
                               isSelected
-                                ? 'border-[#163828] bg-[#163828]/5 text-[#161B18]'
-                                : 'border-[#E0D6BC] bg-white text-[#4A544E]'
+                                ? 'border-[#163828] dark:border-[#8FD8B0] bg-[#163828]/5 dark:bg-[#112A1F] text-[#161B18] dark:text-[#F0EDE4]'
+                                : 'border-[#E0D6BC] dark:border-[#24382E] bg-white dark:bg-[#0F1A14] text-[#4A544E] dark:text-[#B2BDB7]'
                             }`}
                           >
                             <div className="font-medium truncate">{label}</div>
-                            <div className="text-[11px] font-mono tabular-nums text-[#6A746E] mt-0.5">
+                            <div className="text-[11px] font-mono tabular-nums text-[#6A746E] dark:text-[#8A9991] mt-0.5">
                               {dep > 0 ? `+ ₹${dep} ${t.depositLabel}` : t.noDeposit}
                             </div>
                           </button>
@@ -1043,12 +1251,12 @@ export const StorefrontView: React.FC<Props> = ({
                       })}
                     </div>
 
-                    <div className="mt-auto pt-3 border-t border-[#E0D6BC] flex items-center justify-between gap-3">
+                    <div className="mt-auto pt-3 border-t border-[#E0D6BC] dark:border-[#24382E] flex items-center justify-between gap-3">
                       <div>
-                        <div className="font-mono text-xl font-semibold tabular-nums text-[#161B18]">
+                        <div className="font-mono text-xl font-semibold tabular-nums text-[#161B18] dark:text-[#F0EDE4]">
                           {formatINR(activeUnitPrice)}
                         </div>
-                        <div className="text-[11px] text-[#6A746E] font-mono tabular-nums">
+                        <div className="text-[11px] text-[#6A746E] dark:text-[#8A9991] font-mono tabular-nums">
                           {depositPerUnit > 0
                             ? `+ ₹${depositPerUnit} ${t.depositLabel} = ${formatINR(totalFirstUnit)}`
                             : pType === 'SUBSCRIPTION'
@@ -1059,8 +1267,8 @@ export const StorefrontView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => handleAdd(product)}
-                        className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                          justAdded === product.id ? 'bg-[#166534] text-white' : 'bg-[#163828] text-white hover:bg-[#1F4B36]'
+                        className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          justAdded === product.id ? 'bg-[#166534] text-white' : 'bg-[#163828] dark:bg-[#23543D] text-white hover:bg-[#1F4B36] dark:hover:bg-[#2B664A]'
                         }`}
                       >
                         {justAdded === product.id ? <Check className="w-3.5 h-3.5" /> : null}
@@ -1072,7 +1280,7 @@ export const StorefrontView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onGoToSubscribe(product)}
-                        className="mt-2.5 w-full py-2 text-xs font-medium text-[#163828] border border-[#163828]/25 rounded-lg hover:bg-[#163828]/5 cursor-pointer"
+                        className="mt-2.5 w-full py-2.5 text-xs font-medium text-[#163828] dark:text-[#8FD8B0] border border-[#163828]/25 dark:border-[#2C6B4D] rounded-xl hover:bg-[#163828]/5 dark:hover:bg-[#1B2D24] cursor-pointer"
                       >
                         {t.subscribeNow} →
                       </button>
@@ -1086,9 +1294,9 @@ export const StorefrontView: React.FC<Props> = ({
       </section>
 
       {/* Section 4: Dual Packaging Comparison */}
-      <section id="packaging" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch bg-white border border-[#E0D6BC] rounded-xl overflow-hidden">
-          <div className="lg:col-span-6 bg-[#EFECE2]">
+      <section id="packaging" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-2xl overflow-hidden">
+          <div className="lg:col-span-6 bg-[#EFECE2] dark:bg-[#0F1A14]">
             <img
               src={ASSETS.packagingCompare}
               alt="Milk pouch compared side by side with reusable glass bottle"
@@ -1097,17 +1305,17 @@ export const StorefrontView: React.FC<Props> = ({
             />
           </div>
           <div className="lg:col-span-6 p-6 sm:p-10 flex flex-col justify-center">
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] mb-3">
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-3">
               {t.dualPackagingTitle}
             </h2>
-            <p className="text-sm text-[#4A544E] mb-6 leading-relaxed">{t.depositNote}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-[#E0D6BC]">
+            <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mb-6 leading-relaxed">{t.depositNote}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-[#E0D6BC] dark:border-[#24382E]">
               <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] mb-2">
-                  <Package className="w-4 h-4 text-[#163828]" />
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-2">
+                  <Package className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0]" />
                   <span>{t.milkPouch}</span>
                 </div>
-                <p className="text-xs text-[#4A544E] leading-relaxed">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] leading-relaxed">
                   {tr(
                     lang,
                     'स्वच्छ व सुरक्षित एकवेळचे मिल्क पाउच; कोणतीही अतिरिक्त अनामत रक्कम नाही आणि स्वतंत्र साठा नोंद.',
@@ -1117,11 +1325,11 @@ export const StorefrontView: React.FC<Props> = ({
                 </p>
               </div>
               <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] mb-2">
-                  <RefreshCw className="w-4 h-4 text-[#C99A2E]" />
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-2">
+                  <RefreshCw className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C]" />
                   <span>{t.glassBottle}</span>
                 </div>
-                <p className="text-xs text-[#4A544E] leading-relaxed">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] leading-relaxed">
                   {tr(
                     lang,
                     `पुन्हा वापरता येणारी १ लि. काचेची बाटली; ₹${glassDeposit} परतावा योग्य अनामत रक्कम तुमच्या बाटली लेजरमध्ये सुरक्षित नोंदवली जाते.`,
@@ -1136,14 +1344,14 @@ export const StorefrontView: React.FC<Props> = ({
       </section>
 
       {/* Section 5: Why Choose Govardhan Goshala & Our Goshala Story */}
-      <section id="our-goshala" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section id="our-goshala" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
             <div>
-              <p className="text-xs font-medium text-[#C99A2E] mb-2">
+              <p className="text-xs font-medium text-[#C99A2E] dark:text-[#E8C56C] mb-2">
                 {lang === 'mr' ? 'गोसेवा आणि शुद्धता' : lang === 'hi' ? 'गोसेवा और शुद्धता' : 'Our Heritage & Goshala'}
               </p>
-              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] tracking-tight">
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#F0EDE4] tracking-tight">
                 {lang === 'mr'
                   ? 'गोवर्धन गोशाळा का निवडावी?'
                   : lang === 'hi'
@@ -1152,13 +1360,13 @@ export const StorefrontView: React.FC<Props> = ({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
-              <div className="p-4 bg-[#FBF8F0] border border-[#E0D6BC] rounded-lg">
-                <Sun className="w-4 h-4 text-[#C99A2E] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 pt-2">
+              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
+                <Sun className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C] mb-2" />
+                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
                   {tr(lang, 'देशी गीर गाय संगोपन', 'देसी गिर गाय पालन', 'Native Gir Cow Herd')}
                 </h3>
-                <p className="text-xs text-[#4A544E] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
                   {tr(
                     lang,
                     'हॉर्मोन किंवा प्रतिजैविके न वापरता नैसर्गिक हिरवा चारा खाणाऱ्या देशी गीर गाईंचे शुद्ध दूध.',
@@ -1167,12 +1375,12 @@ export const StorefrontView: React.FC<Props> = ({
                   )}
                 </p>
               </div>
-              <div className="p-4 bg-[#FBF8F0] border border-[#E0D6BC] rounded-lg">
-                <ShieldCheck className="w-4 h-4 text-[#163828] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18]">
+              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
+                <ShieldCheck className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0] mb-2" />
+                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
                   {tr(lang, 'पारदर्शक किंमत प्रणाली', 'पारदर्शी कीमत प्रणाली', 'Transparent Pricing')}
                 </h3>
-                <p className="text-xs text-[#4A544E] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
                   {tr(
                     lang,
                     'एकदा खरेदी व सबस्क्रिप्शन दरांमधील स्पष्ट फरक आणि काचेच्या बाटल्यांचे स्वतंत्र अनामत लेजर.',
@@ -1181,12 +1389,12 @@ export const StorefrontView: React.FC<Props> = ({
                   )}
                 </p>
               </div>
-              <div className="p-4 bg-[#FBF8F0] border border-[#E0D6BC] rounded-lg">
-                <RefreshCw className="w-4 h-4 text-[#163828] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18]">
+              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
+                <RefreshCw className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0] mb-2" />
+                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
                   {tr(lang, 'पारंपरिक बिलोना पद्धत', 'पारंपरिक बिलोना पद्धति', 'Bilona Tradition')}
                 </h3>
-                <p className="text-xs text-[#4A544E] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
                   {tr(
                     lang,
                     'पूर्ण दूधाच्या दह्यातून लाकडी रवीने सावकाश घुसळून तयार केलेले शुद्ध तूप व ताजे पांढरे लोणी.',
@@ -1195,12 +1403,12 @@ export const StorefrontView: React.FC<Props> = ({
                   )}
                 </p>
               </div>
-              <div className="p-4 bg-[#FBF8F0] border border-[#E0D6BC] rounded-lg">
-                <MapPin className="w-4 h-4 text-[#C99A2E] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18]">
+              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
+                <MapPin className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C] mb-2" />
+                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
                   {tr(lang, 'फक्त महाराष्ट्रात सेवा', 'केवल महाराष्ट्र में सेवा', 'Maharashtra Only')}
                 </h3>
-                <p className="text-xs text-[#4A544E] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
                   {tr(
                     lang,
                     'केवळ पडताळलेल्या महाराष्ट्रातील पिनकोडवर दररोज सकाळी थंड व ताज्या दुधाचा पुरवठा.',
@@ -1212,7 +1420,7 @@ export const StorefrontView: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6 rounded-xl overflow-hidden bg-[#EFECE2] border border-[#E0D6BC]">
+          <div className="lg:col-span-6 rounded-2xl overflow-hidden bg-[#EFECE2] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E]">
             <img
               src={ASSETS.ourGoshala}
               alt={tr(lang, 'गोवर्धन गोशाळेचे आवार आणि हिरवा चारा खाणाऱ्या गीर गाई', 'गोवर्धन गोशाला का आंगन और हरा चारा खाती गिर गायें', 'Govardhan Goshala village courtyard with Gir cows eating fresh green fodder')}
@@ -1224,11 +1432,11 @@ export const StorefrontView: React.FC<Props> = ({
       </section>
 
       {/* Section 6: Customer Testimonials & Contact */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        <h2 className="font-display text-2xl font-semibold text-[#161B18]">
+      <section className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-6">
+        <h2 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
           {tr(lang, 'ग्राहकांचे अनुभव', 'ग्राहकों के अनुभव', 'Trusted by Families Across Maharashtra')}
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
           {[
             {
               quote: tr(
@@ -1261,11 +1469,11 @@ export const StorefrontView: React.FC<Props> = ({
               meta: tr(lang, 'नाशिक (422001) · एक दिवसाआड ग्राहक', 'नाशिक (422001) · एक दिन छोड़कर ग्राहक', 'Nashik (422001) · Alternate-Day Subscriber')
             }
           ].map((item) => (
-            <div key={item.name} className="bg-white border border-[#E0D6BC] rounded-xl p-6 flex flex-col justify-between">
-              <p className="text-sm text-[#4A544E] leading-relaxed mb-4">“{item.quote}”</p>
+            <div key={item.name} className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-2xl p-6 flex flex-col justify-between">
+              <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] leading-relaxed mb-4">“{item.quote}”</p>
               <div>
-                <p className="text-sm font-semibold text-[#161B18]">{item.name}</p>
-                <p className="text-xs text-[#6A746E]">{item.meta}</p>
+                <p className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">{item.name}</p>
+                <p className="text-xs text-[#6A746E] dark:text-[#8A9991]">{item.meta}</p>
               </div>
             </div>
           ))}

@@ -236,6 +236,9 @@
         "userId": { "type": "string", "maxLength": 128 },
         "customerName": { "type": "string", "maxLength": 120 },
         "customerPhone": { "type": "string", "maxLength": 20 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerType": { "type": "string", "enum": ["REGULAR", "RANDOM"] },
+        "billingMode": { "type": "string", "enum": ["ADD_TO_BILL", "DIRECT"] },
         "address": { "type": "string", "maxLength": 400 },
         "pincode": { "type": "string", "maxLength": 10 },
         "purchaseType": { "type": "string", "enum": ["ONE_TIME", "SUBSCRIPTION"] },
@@ -505,6 +508,40 @@
         "assignedAt": { "type": "string" }
       },
       "required": ["uid", "email", "active"]
+    },
+    "CustomerDirectoryEntry": {
+      "title": "CustomerDirectoryEntry",
+      "description": "Public non-PII customer directory entry for order dropdown (name, type, village, pincode only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "customerType": { "type": "string", "enum": ["REGULAR", "RANDOM"] },
+        "village": { "type": "string", "maxLength": 100 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "customerType", "village", "pincode", "active"]
+    },
+    "WhatsAppLead": {
+      "title": "WhatsAppLead",
+      "description": "Auto-saved customer phone number captured during order placement for WhatsApp billing and promotions (Admin read-only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "normalizedPhone": { "type": "string", "maxLength": 24 },
+        "customerType": { "type": "string", "enum": ["REGULAR", "RANDOM"] },
+        "village": { "type": "string", "maxLength": 100 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "source": { "type": "string", "enum": ["QUICK_ORDER", "CART_CHECKOUT", "MANUAL"] },
+        "lastOrderNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "phone", "normalizedPhone", "customerType", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -533,6 +570,8 @@
     "/cod_collections/{codId}": { "schema": { "$ref": "#/entities/CodCollection" }, "description": "COD collection and daily reconciliation" },
     "/invoices/{invoiceId}": { "schema": { "$ref": "#/entities/Invoice" }, "description": "Immutable invoices" },
     "/business_settings/{settingId}": { "schema": { "$ref": "#/entities/BusinessSettings" }, "description": "COD, delivery, and bottle deposit settings" },
-    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Audit logs for admin actions" }
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Audit logs for admin actions" },
+    "/customer_directory/{docId}": { "schema": { "$ref": "#/entities/CustomerDirectoryEntry" }, "description": "Public non-PII dropdown entries for Subscriber/Random ordering" },
+    "/whatsapp_leads/{leadId}": { "schema": { "$ref": "#/entities/WhatsAppLead" }, "description": "Auto-saved customer numbers for WhatsApp billing & promotions (Admin-only reads)" }
   }
 }

@@ -148,6 +148,9 @@ export interface OrderRecord {
   deliveryPartnerId?: string;
   deliveryMode: 'OWN' | 'THIRD_PARTY';
   deliveryInstructions?: string;
+  customerId?: string;
+  customerType?: CustomerType;
+  billingMode?: 'ADD_TO_BILL' | 'IMMEDIATE';
   productSubtotal: number;
   packagingCharges: number;
   bottleDeposits: number;
@@ -438,3 +441,25 @@ export interface CustomerRecord {
   updatedAt: string;
 }
 
+export interface CustomerDirectoryEntry {
+  id: string;
+  name: string;
+  customerType: CustomerType;
+  village: string;
+  pincode: string;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface WhatsAppLeadRecord {
+  id: string;
+  userId: string;
+  name: string;
+  phone: string;
+  customerType: CustomerType;
+  village: string;
+  pincode: string;
+  lastOrderNumber: string;
+  optedIn: boolean;
+  createdAt: string;
+}

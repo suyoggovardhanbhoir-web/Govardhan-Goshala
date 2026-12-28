@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { ShoppingBag } from 'lucide-react';
+import {
+  Calendar,
+  LogIn,
+  LogOut,
+  Moon,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
+  ShoppingBag,
+  Store,
+  Sun,
+  X
+} from 'lucide-react';
 import { auth, googleProvider, INITIAL_ADMIN_EMAIL, testFirestoreConnection } from './lib/firebase';
 import {
   DEFAULT_CATEGORIES,
@@ -18,6 +30,7 @@ import {
   adminDeleteCustomer,
   adminDeletePincode,
   adminDeleteProduct,
+  adminImportPhonesToCustomers,
   adminMarkBottlesSanitized,
   adminMarkOrderDelivered,
   adminReconcileCod,
@@ -33,13 +46,16 @@ import {
   createSubscriptionRecord,
   deleteCustomerAddress,
   ensureUserProfile,
+  adminSyncCustomerDirectory,
   fetchAdminData,
   fetchCatalog,
   fetchCustomerAddresses,
   fetchCustomerData,
+  fetchCustomerDirectory,
   fetchCustomers,
   fetchStaffRoles,
   fetchSubscriptionDeliveriesByDate,
+  fetchWhatsAppLeads,
   fetchWishlist,
   generateDailySubscriptionDeliveries,
   placeCustomerOrder,
@@ -61,6 +77,7 @@ import {
   CodCollection,
   CouponRecord,
   CustomerAddress,
+  CustomerDirectoryEntry,
   CustomerRecord,
   CustomerWallet,
   InvoiceRecord,
@@ -77,9 +94,21 @@ import {
   StaffRoleRecord,
   SubscriptionDeliveryTask,
   SubscriptionRecord,
-  WalletTransaction
+  WalletTransaction,
+  WhatsAppLeadRecord
 } from './lib/types';
 import { tr, TRANSLATIONS } from './lib/i18n';
+import {
+  loadGuestInvoices,
+  loadGuestOrders,
+  loadGuestReturns,
+  loadGuestSubscriptions,
+  loadGuestWishlist,
+  saveGuestOrder,
+  saveGuestReturn,
+  saveGuestSubscription,
+  saveGuestWishlist
+} from './lib/guestSession';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StorefrontView } from './components/StorefrontView';
 import { CartDrawer } from './components/CartDrawer';
@@ -90,6 +119,11 @@ import { DeliveryView } from './components/DeliveryView';
 import { AdminDashboard } from './components/AdminDashboard';
 import { InvoiceModal } from './components/InvoiceModal';
 import { AccountModal } from './components/AccountModal';
+import {
+  OfflineIndicator,
+  PWAInstallBanner,
+  PWAInstallHeaderButton
+} from './components/PWAInstallPrompt';
 
 type ViewMode = 'shop' | 'subscribe' | 'bottles' | 'orders' | 'delivery' | 'admin';
 
@@ -112,6 +146,32 @@ function MainApp() {
     }
     document.documentElement.lang = lang;
   }, [lang]);
+
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('gg_theme');
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      window.localStorage.setItem('gg_theme', isDark ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#0D1511' : '#163828');
+    }
+  }, [isDark]);
+
+  const toggleTheme = () => setIsDark((prev) => !prev);
   const [view, setView] = useState<ViewMode>('shop');
   const [subProductId, setSubProductId] = useState<string | undefined>(undefined);
   const [cartOpen, setCartOpen] = useState(false);
@@ -122,6 +182,7 @@ function MainApp() {
   // Auth
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const isAdmin = Boolean(user?.emailVerified && user?.email === INITIAL_ADMIN_EMAIL);
 
   // Public Catalog
@@ -158,18 +219,24 @@ function MainApp() {
   const [dailyTasks, setDailyTasks] = useState<SubscriptionDeliveryTask[]>([]);
   const [staffRoles, setStaffRoles] = useState<StaffRoleRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [customerDirectory, setCustomerDirectory] = useState<CustomerDirectoryEntry[]>([]);
+  const [whatsappLeads, setWhatsappLeads] = useState<WhatsAppLeadRecord[]>([]);
 
   const t = TRANSLATIONS[lang];
   const cartCount = cart.reduce((acc, i) => acc + i.quantity, 0);
 
   const loadCatalog = useCallback(async () => {
-    const data = await fetchCatalog();
+    const [data, dir] = await Promise.all([
+      fetchCatalog(),
+      fetchCustomerDirectory()
+    ]);
     setProducts(data.products);
     setPackagingTypes(data.packagingTypes);
     setSettings(data.settings);
     setCategories(data.categories);
     setPincodes(data.pincodes);
     setCoupons(data.coupons);
+    setCustomerDirectory(dir);
   }, []);
 
   const loadCustomer = useCallback(async (uid: string) => {
@@ -191,11 +258,12 @@ function MainApp() {
 
   const loadAdmin = useCallback(async () => {
     const today = new Date().toISOString().slice(0, 10);
-    const [data, staff, tasks, custList] = await Promise.all([
+    const [data, staff, tasks, custList, leadsList] = await Promise.all([
       fetchAdminData(),
       fetchStaffRoles().catch(() => []),
       fetchSubscriptionDeliveriesByDate(today).catch(() => []),
-      fetchCustomers().catch(() => [])
+      fetchCustomers().catch(() => []),
+      fetchWhatsAppLeads().catch(() => [])
     ]);
     setAllOrders(data.orders);
     setAllSubscriptions(data.subscriptions);
@@ -211,6 +279,13 @@ function MainApp() {
     setStaffRoles(staff);
     setDailyTasks(tasks);
     setCustomers(custList);
+    setWhatsappLeads(leadsList);
+    if (custList.length > 0) {
+      adminSyncCustomerDirectory(custList)
+        .then(() => fetchCustomerDirectory())
+        .then((dir) => setCustomerDirectory(dir))
+        .catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -231,14 +306,14 @@ function MainApp() {
           console.error('Post-auth data load error:', err);
         }
       } else {
-        setMyOrders([]);
-        setMySubscriptions([]);
-        setMyReturns([]);
+        setMyOrders(loadGuestOrders());
+        setMySubscriptions(loadGuestSubscriptions());
+        setMyReturns(loadGuestReturns());
         setMyLedger(null);
         setMyWallet(null);
         setMyWalletTxs([]);
-        setMyInvoices([]);
-        setWishlistIds([]);
+        setMyInvoices(loadGuestInvoices());
+        setWishlistIds(loadGuestWishlist());
         setAddresses([]);
       }
     });
@@ -246,21 +321,50 @@ function MainApp() {
   }, [loadCatalog, loadCustomer, loadAdmin]);
 
   const handleSignIn = async () => {
-    await signInWithPopup(auth, googleProvider);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      setAuthError(
+        tr(
+          lang,
+          'लॉगिन पूर्ण होऊ शकले नाही. कृपया ब्राउझरमधील पॉप-अप परवानगी तपासा आणि पुन्हा प्रयत्न करा.',
+          'लॉगिन पूरा नहीं हो सका। कृपया ब्राउज़र में पॉप-अप की अनुमति जांचें और पुनः प्रयास करें।',
+          'Login could not be completed. Please allow pop-ups in your browser and try again.'
+        )
+      );
+    }
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
-    setView('shop');
+    setAuthError(null);
+    try {
+      await signOut(auth);
+      setAccountOpen(false);
+      setCartOpen(false);
+      setView('shop');
+    } catch {
+      setAuthError(
+        tr(
+          lang,
+          'लॉगआउट करताना त्रुटी आली. कृपया पुन्हा प्रयत्न करा.',
+          'लॉगआउट करने में समस्या आई। कृपया पुनः प्रयास करें।',
+          'Could not sign out right now. Please try again.'
+        )
+      );
+    }
   };
 
   const handleToggleWishlist = async (productId: string) => {
+    const saved = wishlistIds.includes(productId);
+    const next = saved ? wishlistIds.filter((id) => id !== productId) : [...wishlistIds, productId];
+    setWishlistIds(next);
     if (!user) {
-      await handleSignIn();
+      saveGuestWishlist(next);
       return;
     }
-    const saved = wishlistIds.includes(productId);
-    setWishlistIds((prev) => (saved ? prev.filter((id) => id !== productId) : [...prev, productId]));
     try {
       await toggleWishlistItem(user.uid, productId, saved);
     } catch {
@@ -292,9 +396,15 @@ function MainApp() {
   };
 
   const handlePlaceOrder = async (order: OrderRecord) => {
-    await placeCustomerOrder(order);
+    const invoice = await placeCustomerOrder(order);
     setCart([]);
-    if (user) await loadCustomer(user.uid);
+    if (user) {
+      await loadCustomer(user.uid);
+    } else {
+      saveGuestOrder(order, invoice);
+      setMyOrders(loadGuestOrders());
+      setMyInvoices(loadGuestInvoices());
+    }
     if (isAdmin) await loadAdmin();
   };
 
@@ -303,15 +413,29 @@ function MainApp() {
     { id: 'subscribe', label: t.navSubscribe },
     { id: 'bottles', label: t.navBottles },
     { id: 'orders', label: t.navOrders },
-    { id: isAdmin ? 'admin' : 'delivery', label: isAdmin ? t.navAdmin : t.navDelivery }
+    { id: 'admin', label: t.navAdmin }
   ];
 
   const wishlistProducts = products.filter((p) => wishlistIds.includes(p.id));
 
+  const mobileNavItems: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
+    { id: 'shop', label: tr(lang, 'दुकान', 'दुकान', 'Shop'), icon: <Store className="w-5 h-5" /> },
+    { id: 'subscribe', label: tr(lang, 'सबस्क्राइब', 'प्लान', 'Plans'), icon: <Calendar className="w-5 h-5" /> },
+    { id: 'bottles', label: tr(lang, 'बाटल्या', 'बोतल', 'Bottles'), icon: <RefreshCw className="w-5 h-5" /> },
+    { id: 'orders', label: tr(lang, 'ऑर्डर्स', 'ऑर्डर', 'Orders'), icon: <Receipt className="w-5 h-5" /> },
+    { id: 'admin', label: tr(lang, 'अॅडमिन', 'एडमिन', 'Admin'), icon: <ShieldCheck className="w-5 h-5" /> }
+  ];
+
+  const cycleLang = () => {
+    setLang((prev) => (prev === 'mr' ? 'hi' : prev === 'hi' ? 'en' : 'mr'));
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#FBF8F0] text-[#161B18]">
-      {/* Slim Utility Bar for Language, Account & Operations */}
-      <div className="bg-[#10291D] text-white/90 text-[11px] no-print">
+    <div className="min-h-screen flex flex-col bg-[#FBF8F0] dark:bg-[#0D1511] text-[#161B18] dark:text-[#F0EDE4] transition-colors pb-[68px] md:pb-0">
+      <OfflineIndicator lang={lang} />
+
+      {/* Desktop Utility Bar for Language, Theme, Install & Admin Auth */}
+      <div className="hidden md:block bg-[#10291D] dark:bg-[#08100C] text-white/90 text-[11px] no-print border-b border-transparent dark:border-[#1E2F26]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-9 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 truncate">
             <span className="text-[#E8C56C] font-medium">
@@ -329,7 +453,7 @@ function MainApp() {
               </>
             )}
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div className="flex items-center gap-1" role="group" aria-label={tr(lang, 'भाषा निवडा', 'भाषा चुनें', 'Select language')}>
               {(['mr', 'hi', 'en'] as LangCode[]).map((code) => (
                 <button
@@ -343,44 +467,84 @@ function MainApp() {
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? tr(lang, 'लाईट मोड सुरू करा', 'लाइट मोड चालू करें', 'Switch to light mode') : tr(lang, 'डार्क मोड सुरू करा', 'डार्क मोड चालू करें', 'Switch to dark mode')}
+              title={isDark ? tr(lang, 'लाईट मोड', 'लाइट मोड', 'Light Mode') : tr(lang, 'डार्क मोड', 'डार्क मोड', 'Dark Mode')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+            >
+              {isDark ? <Sun className="w-3 h-3 text-[#E8C56C]" /> : <Moon className="w-3 h-3" />}
+              <span>{isDark ? tr(lang, 'लाईट', 'लाइट', 'Light') : tr(lang, 'डार्क', 'डार्क', 'Dark')}</span>
+            </button>
+            <PWAInstallHeaderButton lang={lang} />
             <span aria-hidden="true" className="text-white/30">|</span>
             {authReady && user ? (
               <>
-                <button onClick={() => setAccountOpen(true)} className="hover:text-white whitespace-nowrap cursor-pointer">
-                  {t.account} ({wishlistIds.length})
-                </button>
-                <button onClick={handleSignOut} className="hover:text-white whitespace-nowrap cursor-pointer">
-                  {t.signOut}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setView('admin')}
+                    className="hover:text-white whitespace-nowrap cursor-pointer font-medium text-[#E8C56C]"
+                  >
+                    {t.navAdmin}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#7F1D1D] text-white font-medium hover:bg-[#991B1B] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>{t.signOut}</span>
                 </button>
               </>
             ) : (
-              <button onClick={handleSignIn} className="hover:text-white whitespace-nowrap cursor-pointer">
-                {t.signIn}
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleSignIn();
+                  setView('admin');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#C99A2E] text-[#10291D] font-semibold hover:bg-[#D9AC42] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <LogIn className="w-3 h-3" />
+                <span>{tr(lang, 'अॅडमिन लॉगिन', 'एडमिन लॉगिन', 'Admin Login')}</span>
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Primary Header — Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-[#FFFFFF]/95 backdrop-blur border-b border-[#E0D6BC] no-print">
+      {authError && (
+        <div className="bg-[#FEF2F2] dark:bg-[#2F1616] border-b border-[#FECACA] dark:border-[#5C2323] text-[#991B1B] dark:text-[#FCA5A5] text-xs no-print">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-4">
+            <span>{authError}</span>
+            <button type="button" onClick={() => setAuthError(null)} className="p-0.5 hover:text-[#7F1D1D] dark:hover:text-white cursor-pointer" aria-label="Close">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Primary Header (hidden on mobile in favor of compact app bar) */}
+      <header className="hidden md:block sticky top-0 z-30 bg-[#FFFFFF]/95 dark:bg-[#111C16]/95 backdrop-blur border-b border-[#E0D6BC] dark:border-[#24382E] no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single wordmark */}
           <button
             onClick={() => setView('shop')}
-            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#163828] whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#163828] dark:text-[#8FD8B0] whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2.5"
           >
-            {t.brand}
+            <img src="/pwa-192x192.png" alt="Govardhan Goshala" className="w-8 h-8 rounded-full border border-[#C99A2E]/60 object-cover" />
+            <span>{t.brand}</span>
           </button>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#4A544E]">
+          <nav className="flex items-center gap-6 text-sm font-medium text-[#4A544E] dark:text-[#B2BDB7]">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 onClick={() => setView(item.id)}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  view === item.id ? 'text-[#163828] border-b-2 border-[#C99A2E]' : 'hover:text-[#161B18]'
+                  view === item.id ? 'text-[#163828] dark:text-[#F0EDE4] border-b-2 border-[#C99A2E]' : 'hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
                 }`}
               >
                 {item.label}
@@ -388,11 +552,10 @@ function MainApp() {
             ))}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setCartOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-[#163828] text-white text-xs font-medium rounded-lg hover:bg-[#1F4B36] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-[#163828] dark:bg-[#23543D] text-white text-xs font-medium rounded-lg hover:bg-[#1F4B36] dark:hover:bg-[#2B664A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ShoppingBag className="w-3.5 h-3.5" />
               <span>{t.cart}</span>
@@ -400,21 +563,58 @@ function MainApp() {
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Mobile Nav Row */}
-        <nav className="md:hidden flex items-center gap-4 px-4 py-2 border-t border-[#EFECE2] overflow-x-auto text-xs font-medium text-[#4A544E]">
-          {navItems.map((item) => (
+      {/* Mobile App-Like Compact Sticky Top Bar (56px height) */}
+      <header className="md:hidden sticky top-0 z-30 bg-[#FFFFFF]/95 dark:bg-[#111C16]/95 backdrop-blur-md border-b border-[#E0D6BC] dark:border-[#24382E] pt-safe no-print">
+        <div className="h-14 px-3.5 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setView('shop')}
+            className="flex items-center gap-2 min-w-0 cursor-pointer"
+          >
+            <img
+              src="/pwa-192x192.png"
+              alt="Govardhan Goshala"
+              className="w-8 h-8 rounded-xl border border-[#C99A2E]/70 object-cover shrink-0"
+            />
+            <span className="font-display text-base font-semibold tracking-tight text-[#163828] dark:text-[#8FD8B0] truncate">
+              {t.brand}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
-              key={item.id}
-              onClick={() => setView(item.id)}
-              className={`whitespace-nowrap shrink-0 cursor-pointer ${
-                view === item.id ? 'text-[#163828] font-semibold' : ''
-              }`}
+              type="button"
+              onClick={cycleLang}
+              aria-label={tr(lang, 'भाषा बदला', 'भाषा बदलें', 'Change language')}
+              className="px-2 py-1.5 rounded-lg bg-[#F5F1E6] dark:bg-[#1B2D24] border border-[#E0D6BC] dark:border-[#2A3F34] text-[11px] font-semibold text-[#163828] dark:text-[#F0EDE4] cursor-pointer"
             >
-              {item.label}
+              {lang === 'mr' ? 'म' : lang === 'hi' ? 'हि' : 'EN'}
             </button>
-          ))}
-        </nav>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? tr(lang, 'लाईट मोड', 'लाइट मोड', 'Light Mode') : tr(lang, 'डार्क मोड', 'डार्क मोड', 'Dark Mode')}
+              className="p-2 rounded-lg bg-[#F5F1E6] dark:bg-[#1B2D24] border border-[#E0D6BC] dark:border-[#2A3F34] text-[#163828] dark:text-[#E8C56C] cursor-pointer"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCartOpen(true)}
+              aria-label={t.cart}
+              className="relative inline-flex items-center justify-center p-2 rounded-lg bg-[#163828] dark:bg-[#23543D] text-white cursor-pointer"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              {cartCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-mono font-bold flex items-center justify-center shadow">
+                  {cartCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
       </header>
 
       {/* Main Content */}
@@ -427,14 +627,21 @@ function MainApp() {
             packagingTypes={packagingTypes}
             settings={settings}
             pincodes={pincodes}
+            customerDirectory={customerDirectory}
             wishlistIds={wishlistIds}
             user={user}
             onSignIn={handleSignIn}
             onToggleWishlist={handleToggleWishlist}
             onAddToCart={handleAddToCart}
             onQuickPlaceOrder={async (order) => {
-              await placeCustomerOrder(order);
-              if (user) await loadCustomer(user.uid);
+              const invoice = await placeCustomerOrder(order);
+              if (user) {
+                await loadCustomer(user.uid);
+              } else {
+                saveGuestOrder(order, invoice);
+                setMyOrders(loadGuestOrders());
+                setMyInvoices(loadGuestInvoices());
+              }
               if (isAdmin) await loadAdmin();
             }}
             onGoToSubscribe={(product) => {
@@ -455,12 +662,18 @@ function MainApp() {
             onSignIn={handleSignIn}
             onCreate={async (sub) => {
               await createSubscriptionRecord(sub);
-              if (user) await loadCustomer(user.uid);
+              if (user) {
+                await loadCustomer(user.uid);
+              } else {
+                saveGuestSubscription(sub);
+                setMySubscriptions(loadGuestSubscriptions());
+              }
               if (isAdmin) await loadAdmin();
             }}
             onUpdateStatus={async (id, status) => {
+              if (!user) return;
               await updateSubscriptionStatus(id, status);
-              if (user) await loadCustomer(user.uid);
+              await loadCustomer(user.uid);
               if (isAdmin) await loadAdmin();
             }}
           />
@@ -478,7 +691,12 @@ function MainApp() {
             onSignIn={handleSignIn}
             onRequestReturn={async (ret) => {
               await requestBottleReturn(ret);
-              if (user) await loadCustomer(user.uid);
+              if (user) {
+                await loadCustomer(user.uid);
+              } else {
+                saveGuestReturn(ret);
+                setMyReturns(loadGuestReturns());
+              }
               if (isAdmin) await loadAdmin();
             }}
           />
@@ -489,6 +707,7 @@ function MainApp() {
             lang={lang}
             orders={myOrders}
             invoices={myInvoices}
+            settings={settings}
             user={user}
             onSignIn={handleSignIn}
             onViewInvoice={setSelectedInvoice}
@@ -558,7 +777,10 @@ function MainApp() {
             dailyTasks={dailyTasks}
             staffRoles={staffRoles}
             customers={customers}
+            whatsappLeads={whatsappLeads}
+            isDark={isDark}
             onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
             onSeedCatalog={async () => {
               if (!user?.email) return;
               await seedInitialCatalog(user.email);
@@ -654,28 +876,44 @@ function MainApp() {
             onSaveCustomer={async (c) => {
               if (!user?.email) return;
               await adminUpsertCustomer(c, user.email);
-              const updated = await fetchCustomers();
+              const [updated, dir] = await Promise.all([fetchCustomers(), fetchCustomerDirectory()]);
               setCustomers(updated);
+              setCustomerDirectory(dir);
             }}
             onBulkImportCustomers={async (rows) => {
               if (!user?.email) return 0;
               const imported = await adminBulkImportCustomers(rows, user.email);
-              const updated = await fetchCustomers();
+              const [updated, dir] = await Promise.all([fetchCustomers(), fetchCustomerDirectory()]);
               setCustomers(updated);
+              setCustomerDirectory(dir);
               return imported.length;
             }}
             onDeleteCustomer={async (id) => {
               if (!user?.email) return;
               await adminDeleteCustomer(id, user.email);
-              const updated = await fetchCustomers();
+              const [updated, dir] = await Promise.all([fetchCustomers(), fetchCustomerDirectory()]);
               setCustomers(updated);
+              setCustomerDirectory(dir);
+            }}
+            onSyncUnsavedPhones={async (entries) => {
+              if (!user?.email) return 0;
+              const added = await adminImportPhonesToCustomers(entries, user.email);
+              const [updated, dir, leadsList] = await Promise.all([
+                fetchCustomers(),
+                fetchCustomerDirectory(),
+                fetchWhatsAppLeads().catch(() => [])
+              ]);
+              setCustomers(updated);
+              setCustomerDirectory(dir);
+              setWhatsappLeads(leadsList);
+              return added;
             }}
           />
         )}
       </div>
 
       {/* Heritage Footer with Contact */}
-      <footer className="bg-[#163828] text-white/90 py-10 mt-12 no-print">
+      <footer className="bg-[#163828] dark:bg-[#08100C] border-t border-transparent dark:border-[#1E2F26] text-white/90 py-10 mt-12 no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-8 text-xs">
           <div>
             <p className="font-display text-lg font-semibold text-[#FBF8F0]">{t.brand}</p>
@@ -714,6 +952,7 @@ function MainApp() {
         cart={cart}
         packagingTypes={packagingTypes}
         settings={settings}
+        customerDirectory={customerDirectory}
         wallet={myWallet}
         user={user}
         onSignIn={handleSignIn}
@@ -740,10 +979,57 @@ function MainApp() {
           if (user) await loadCustomer(user.uid);
         }}
         onRemoveWishlist={handleToggleWishlist}
+        onSignOut={handleSignOut}
       />
 
+      {/* Mobile App Fixed Bottom 5-Tab Navigation Bar (60px + safe-area) */}
+      <nav
+        aria-label={tr(lang, 'मुख्य नेव्हिगेशन', 'मुख्य नेविगेशन', 'Primary Navigation')}
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#FFFFFF]/95 dark:bg-[#111C16]/95 backdrop-blur-md border-t border-[#E0D6BC] dark:border-[#24382E] pb-safe no-print"
+      >
+        <div className="h-[60px] grid grid-cols-5 items-center">
+          {mobileNavItems.map((item) => {
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setView(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 h-full transition-colors cursor-pointer ${
+                  active
+                    ? 'text-[#163828] dark:text-[#8FD8B0]'
+                    : 'text-[#6A746E] dark:text-[#8A9991]'
+                }`}
+              >
+                <div className={`p-1 rounded-xl transition-colors ${active ? 'bg-[#ECFDF5] dark:bg-[#1B2D24]' : ''}`}>
+                  {item.icon}
+                </div>
+                <span className={`text-[10px] leading-none truncate max-w-[68px] ${active ? 'font-semibold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Auto-shown Direct App Install / Create Shortcut Prompt */}
+      <PWAInstallBanner lang={lang} />
+
       {/* Printable Invoice Modal */}
-      <InvoiceModal lang={lang} invoice={selectedInvoice} onClose={() => setSelectedInvoice(null)} />
+      <InvoiceModal
+        lang={lang}
+        invoice={selectedInvoice}
+        settings={settings}
+        customerPhone={
+          selectedInvoice
+            ? (myOrders.find((o) => o.id === selectedInvoice.orderId)?.customerPhone ||
+               allOrders.find((o) => o.id === selectedInvoice.orderId)?.customerPhone ||
+               undefined)
+            : undefined
+        }
+        onClose={() => setSelectedInvoice(null)}
+      />
     </div>
   );
 }
