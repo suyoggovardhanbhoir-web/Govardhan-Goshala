@@ -9,10 +9,12 @@ import {
   YAxis
 } from 'recharts';
 import {
+  Bell,
   Database,
   Download,
   LogOut,
   MessageCircle,
+  Phone,
   RefreshCw,
   Save,
   ShieldCheck
@@ -26,6 +28,7 @@ import {
   CodCollection,
   CustomerRecord,
   CustomerWallet,
+  DeliveryStatus,
   LangCode,
   OrderRecord,
   PackagingInventoryRecord,
@@ -49,10 +52,12 @@ import {
   AdminServiceabilityPanel
 } from './AdminExtras';
 import { AdminWhatsAppPanel } from './AdminWhatsAppPanel';
+import { AdminOrdersPanel, resolveOrderCustomerPhone } from './AdminOrdersPanel';
 import { VoiceField } from './VoiceInputButton';
 
 type AdminTab =
   | 'overview'
+  | 'orders'
   | 'whatsapp'
   | 'customers'
   | 'catalog'
@@ -127,6 +132,17 @@ interface Props {
   onBulkImportCustomers: (rows: Omit<CustomerRecord, 'id' | 'createdAt' | 'updatedAt' | 'source' | 'state'>[]) => Promise<number>;
   onDeleteCustomer: (id: string) => Promise<void>;
   onSyncUnsavedPhones: (entries: { name: string; phone: string; customerType: 'REGULAR' | 'RANDOM'; village: string; pincode: string }[]) => Promise<number>;
+  unseenOrderIds: Set<string>;
+  highlightedOrderId?: string | null;
+  requestedTab?: AdminTab | null;
+  onClearRequestedTab?: () => void;
+  alertSoundEnabled: boolean;
+  notifPermission: NotificationPermission | 'unsupported';
+  onToggleAlertSound: () => void;
+  onEnableBrowserNotifications: () => Promise<void>;
+  onMarkOrderSeen: (orderId: string) => void;
+  onMarkAllOrdersSeen: () => void;
+  onUpdateOrderDeliveryStatus: (order: OrderRecord, status: DeliveryStatus) => Promise<void>;
 }
 
 export const AdminDashboard: React.FC<Props> = ({
@@ -176,10 +192,27 @@ export const AdminDashboard: React.FC<Props> = ({
   onSaveCustomer,
   onBulkImportCustomers,
   onDeleteCustomer,
-  onSyncUnsavedPhones
+  onSyncUnsavedPhones,
+  unseenOrderIds,
+  highlightedOrderId,
+  requestedTab,
+  onClearRequestedTab,
+  alertSoundEnabled,
+  notifPermission,
+  onToggleAlertSound,
+  onEnableBrowserNotifications,
+  onMarkOrderSeen,
+  onMarkAllOrdersSeen,
+  onUpdateOrderDeliveryStatus
 }) => {
   const t = TRANSLATIONS[lang];
   const [tab, setTab] = useState<AdminTab>('overview');
+  useEffect(() => {
+    if (requestedTab) {
+      setTab(requestedTab);
+      onClearRequestedTab?.();
+    }
+  }, [requestedTab, onClearRequestedTab]);
   const [toast, setToast] = useState('');
   const [editingSettings, setEditingSettings] = useState<BusinessSettings>(settings);
   useEffect(() => {
@@ -292,8 +325,14 @@ export const AdminDashboard: React.FC<Props> = ({
     );
   }
 
-  const tabs: { id: AdminTab; label: string; isWhatsApp?: boolean }[] = [
+  const unseenOrdersCount = useMemo(
+    () => orders.reduce((acc, o) => acc + (unseenOrderIds.has(o.id) ? 1 : 0), 0),
+    [orders, unseenOrderIds]
+  );
+
+  const tabs: { id: AdminTab; label: string; isWhatsApp?: boolean; badge?: number }[] = [
     { id: 'overview', label: tr(lang, 'अहवाल आणि आढावा', 'रिपोर्ट और सारांश', 'Reports & Overview') },
+    { id: 'orders', label: tr(lang, 'ऑर्डर्स (लाईव्ह)', 'ऑर्डर (लाइव)', 'Orders (Live)'), badge: unseenOrdersCount },
     { id: 'whatsapp', label: tr(lang, 'WhatsApp प्रमोशन', 'WhatsApp प्रचार', 'WhatsApp Promotions'), isWhatsApp: true },
     { id: 'customers', label: tr(lang, 'ग्राहक यादी (नियमित / रँडम)', 'ग्राहक सूची (नियमित / रैंडम)', 'Customers (Regular / Random)') },
     { id: 'catalog', label: tr(lang, 'उत्पादने व कॅटेगरीज', 'उत्पाद व श्रेणियाँ', 'Products & Categories') },
@@ -317,7 +356,7 @@ export const AdminDashboard: React.FC<Props> = ({
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
-              className={`shrink-0 lg:w-full text-left px-3 py-2 lg:py-2.5 text-xs sm:text-sm rounded-xl lg:rounded-lg transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+              className={`shrink-0 lg:w-full text-left px-3 py-2 lg:py-2.5 text-xs sm:text-sm rounded-xl lg:rounded-lg transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-between gap-2 ${
                 tab === item.id
                   ? item.isWhatsApp
                     ? 'bg-[#15803D] text-white font-medium'
@@ -325,8 +364,16 @@ export const AdminDashboard: React.FC<Props> = ({
                   : 'bg-white lg:bg-transparent dark:bg-[#14211B] lg:dark:bg-transparent border lg:border-0 border-[#E0D6BC] dark:border-[#24382E] text-[#4A544E] dark:text-[#B2BDB7] hover:bg-[#EFECE6] dark:hover:bg-[#1B2D24] hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
               }`}
             >
-              {item.isWhatsApp && <MessageCircle className="w-3.5 h-3.5 shrink-0" />}
-              <span>{item.label}</span>
+              <span className="inline-flex items-center gap-1.5">
+                {item.isWhatsApp && <MessageCircle className="w-3.5 h-3.5 shrink-0" />}
+                {item.id === 'orders' && <Bell className={`w-3.5 h-3.5 shrink-0 ${item.badge ? 'text-[#C99A2E] animate-pulse' : ''}`} />}
+                <span>{item.label}</span>
+              </span>
+              {Boolean(item.badge && item.badge > 0) && (
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-mono font-bold">
+                  {item.badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -471,7 +518,113 @@ export const AdminDashboard: React.FC<Props> = ({
                 </ResponsiveContainer>
               </div>
             </div>
+
+            {/* Recent Orders Preview with Customer Name, Mobile Number & Highlighting */}
+            <div className="bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
+                    {tr(lang, 'ताज्या ऑर्डर्स (नाव व मोबाईल नंबरसह)', 'हाल के ऑर्डर (नाम व मोबाइल नंबर सहित)', 'Recent Orders (Name & Mobile)')}
+                  </h2>
+                  {unseenOrdersCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-bold animate-pulse">
+                      {tr(lang, `${unseenOrdersCount} नवीन`, `${unseenOrdersCount} नए`, `${unseenOrdersCount} New`)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('orders')}
+                  className="text-xs font-semibold text-[#163828] dark:text-[#8FD8B0] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  {tr(lang, 'सर्व ऑर्डर्स पहा →', 'सभी ऑर्डर देखें →', 'View All Orders →')}
+                </button>
+              </div>
+
+              {orders.length === 0 ? (
+                <p className="text-xs text-[#6A746E] dark:text-[#8A9991] py-4 text-center">
+                  {tr(lang, 'अद्याप कोणतीही ऑर्डर आलेली नाही.', 'अभी तक कोई ऑर्डर नहीं आया है।', 'No orders yet.')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#EFECE6] dark:divide-[#1E3128]">
+                  {orders.slice(0, 5).map((ord) => {
+                    const isNew = unseenOrderIds.has(ord.id);
+                    const phone = resolveOrderCustomerPhone(ord, customers);
+                    const telHref = phone.replace(/\D/g, '').length >= 10 ? `tel:${phone.replace(/[^0-9+]/g, '')}` : null;
+                    return (
+                      <div
+                        key={ord.id}
+                        onClick={() => {
+                          onMarkOrderSeen(ord.id);
+                          setTab('orders');
+                        }}
+                        className={`py-2.5 px-2.5 -mx-2.5 rounded-lg flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                          isNew
+                            ? 'bg-[#FFFBEB] dark:bg-[#24200F] ring-1 ring-[#C99A2E] my-1'
+                            : 'hover:bg-[#FAF9F6] dark:hover:bg-[#1A2A22]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isNew && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-bold">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#7F1D1D] animate-ping" />
+                                {tr(lang, 'नवीन', 'नया', 'NEW')}
+                              </span>
+                            )}
+                            <span className="text-xs font-bold text-[#161B18] dark:text-[#F0EDE4] truncate">{ord.customerName}</span>
+                            <span className="font-mono text-[11px] text-[#6A746E] dark:text-[#8A9991]">{ord.orderNumber}</span>
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5 text-[11px]">
+                            <span className="font-mono font-semibold text-[#163828] dark:text-[#8FD8B0]">
+                              {phone || tr(lang, 'नंबर नाही', 'नंबर नहीं', 'No phone')}
+                            </span>
+                            {telHref && (
+                              <a
+                                href={telHref}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-0.5 text-[#1D4ED8] dark:text-[#93C5FD] hover:underline"
+                              >
+                                <Phone className="w-3 h-3" /> {tr(lang, 'कॉल', 'कॉल', 'Call')}
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="font-mono text-xs font-bold tabular-nums text-[#161B18] dark:text-[#F0EDE4]">
+                            {formatINR(ord.finalPayable)}
+                          </p>
+                          <p className="text-[10px] text-[#6A746E] dark:text-[#8A9991]">
+                            {formatStatus(ord.deliveryStatus, lang)}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
+        )}
+
+        {/* TAB: Live Orders Management */}
+        {tab === 'orders' && (
+          <AdminOrdersPanel
+            lang={lang}
+            orders={orders}
+            customers={customers}
+            settings={settings}
+            unseenOrderIds={unseenOrderIds}
+            highlightedOrderId={highlightedOrderId}
+            alertSoundEnabled={alertSoundEnabled}
+            notifPermission={notifPermission}
+            onToggleAlertSound={onToggleAlertSound}
+            onEnableBrowserNotifications={onEnableBrowserNotifications}
+            onMarkOrderSeen={onMarkOrderSeen}
+            onMarkAllSeen={onMarkAllOrdersSeen}
+            onUpdateDeliveryStatus={onUpdateOrderDeliveryStatus}
+            onFlash={flash}
+          />
         )}
 
         {/* TAB: WhatsApp Auto-Saved Numbers & Promotion Hub */}

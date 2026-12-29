@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   setDoc,
@@ -602,6 +603,56 @@ export async function adminMarkOrderDelivered(order: OrderRecord, adminEmail: st
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `orders/${order.id}`);
+  }
+}
+
+// ---- Admin: Real-Time Orders Subscription ----
+export function subscribeToAdminOrders(
+  onUpdate: (orders: OrderRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, 'orders'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as OrderRecord)
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Real-time admin orders listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+// ---- Admin: Update Order Delivery Status (PLACED / PACKED / OUT_FOR_DELIVERY / CANCELLED) ----
+export async function adminUpdateOrderDeliveryStatus(
+  orderId: string,
+  deliveryStatus: OrderRecord['deliveryStatus'],
+  adminEmail: string
+): Promise<void> {
+  try {
+    const now = new Date().toISOString();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'orders', orderId), {
+      deliveryStatus,
+      updatedAt: now
+    });
+    const audId = makeId('aud');
+    batch.set(doc(db, 'audit_logs', audId), {
+      id: audId,
+      actorEmail: adminEmail,
+      action: 'UPDATE_ORDER_STATUS',
+      entityType: 'ORDER',
+      entityId: orderId,
+      details: `Updated order delivery status to ${deliveryStatus}.`,
+      createdAt: now
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
   }
 }
 

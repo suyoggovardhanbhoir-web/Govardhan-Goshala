@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  Bell,
   Calendar,
   LogIn,
   LogOut,
+  MessageCircle,
   Moon,
   Receipt,
   RefreshCw,
@@ -42,6 +44,7 @@ import {
   adminUpsertPincode,
   adminUpsertProduct,
   adminUpsertStaffRole,
+  adminUpdateOrderDeliveryStatus,
   confirmCodCollected,
   createSubscriptionRecord,
   deleteCustomerAddress,
@@ -63,6 +66,7 @@ import {
   requestBottleReturn,
   saveCustomerAddress,
   seedInitialCatalog,
+  subscribeToAdminOrders,
   toggleWishlistItem,
   updateSubscriptionStatus
 } from './lib/dataService';
@@ -97,7 +101,20 @@ import {
   WalletTransaction,
   WhatsAppLeadRecord
 } from './lib/types';
-import { tr, TRANSLATIONS } from './lib/i18n';
+import { formatINR, tr, TRANSLATIONS } from './lib/i18n';
+import { buildOrderBillMessage, buildWhatsAppShareUrl, buildWhatsAppUrl } from './lib/whatsapp';
+import {
+  getBrowserNotificationPermission,
+  hasInitializedSeenOrders,
+  loadAlertSoundEnabled,
+  loadSeenOrderIds,
+  playNewOrderChime,
+  requestBrowserNotificationPermission,
+  saveAlertSoundEnabled,
+  saveSeenOrderIds,
+  showBrowserOrderNotification
+} from './lib/orderAlerts';
+import { resolveOrderCustomerPhone } from './components/AdminOrdersPanel';
 import {
   loadGuestInvoices,
   loadGuestOrders,
@@ -222,6 +239,86 @@ function MainApp() {
   const [customerDirectory, setCustomerDirectory] = useState<CustomerDirectoryEntry[]>([]);
   const [whatsappLeads, setWhatsappLeads] = useState<WhatsAppLeadRecord[]>([]);
 
+  // Live Admin Order Notifications & Highlighting
+  const [seenOrderIds, setSeenOrderIds] = useState<Set<string>>(() => loadSeenOrderIds());
+  const [alertSoundEnabled, setAlertSoundEnabled] = useState<boolean>(() => loadAlertSoundEnabled());
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission()
+  );
+  const [liveOrderToast, setLiveOrderToast] = useState<OrderRecord | null>(null);
+  const [requestedAdminTab, setRequestedAdminTab] = useState<'orders' | null>(null);
+  const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const initialSnapshotDoneRef = useRef(false);
+  const customersRef = useRef<CustomerRecord[]>([]);
+  const alertSoundRef = useRef(alertSoundEnabled);
+  const langRef = useRef(lang);
+
+  useEffect(() => {
+    customersRef.current = customers;
+  }, [customers]);
+  useEffect(() => {
+    alertSoundRef.current = alertSoundEnabled;
+  }, [alertSoundEnabled]);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+
+  const unseenOrderIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const o of allOrders) {
+      if (!seenOrderIds.has(o.id)) s.add(o.id);
+    }
+    return s;
+  }, [allOrders, seenOrderIds]);
+
+  const unseenOrdersCount = isAdmin ? unseenOrderIds.size : 0;
+
+  const markOrderSeen = useCallback((orderId: string) => {
+    setSeenOrderIds((prev) => {
+      if (prev.has(orderId)) return prev;
+      const next = new Set(prev);
+      next.add(orderId);
+      saveSeenOrderIds(next);
+      return next;
+    });
+    setHighlightedOrderId((cur) => (cur === orderId ? null : cur));
+  }, []);
+
+  const markAllOrdersSeen = useCallback(() => {
+    setSeenOrderIds((prev) => {
+      const next = new Set(prev);
+      for (const o of allOrders) next.add(o.id);
+      saveSeenOrderIds(next);
+      return next;
+    });
+    setHighlightedOrderId(null);
+    setLiveOrderToast(null);
+  }, [allOrders]);
+
+  const toggleAlertSound = useCallback(() => {
+    setAlertSoundEnabled((prev) => {
+      const next = !prev;
+      saveAlertSoundEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const enableBrowserNotifications = useCallback(async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      playNewOrderChime();
+    }
+  }, []);
+
+  const openOrderInAdmin = useCallback((orderId: string) => {
+    setView('admin');
+    setRequestedAdminTab('orders');
+    setHighlightedOrderId(orderId);
+    setLiveOrderToast(null);
+  }, []);
+
   const t = TRANSLATIONS[lang];
   const cartCount = cart.reduce((acc, i) => acc + i.quantity, 0);
 
@@ -319,6 +416,63 @@ function MainApp() {
     });
     return unsub;
   }, [loadCatalog, loadCustomer, loadAdmin]);
+
+  // Real-time Firestore listener for Admin Orders (live notifications + highlighting)
+  useEffect(() => {
+    if (!isAdmin) {
+      initialSnapshotDoneRef.current = false;
+      knownOrderIdsRef.current = new Set();
+      setLiveOrderToast(null);
+      return;
+    }
+
+    const unsub = subscribeToAdminOrders((liveOrders) => {
+      setAllOrders(liveOrders);
+
+      if (!initialSnapshotDoneRef.current) {
+        initialSnapshotDoneRef.current = true;
+        knownOrderIdsRef.current = new Set(liveOrders.map((o) => o.id));
+        if (!hasInitializedSeenOrders()) {
+          // On first-ever load on this device, mark older historical orders as seen
+          // so only fresh orders from the last 15 minutes are highlighted.
+          const cutoffMs = Date.now() - 15 * 60 * 1000;
+          const seeded = new Set<string>();
+          for (const o of liveOrders) {
+            const ts = Date.parse(o.createdAt || '');
+            if (!Number.isFinite(ts) || ts < cutoffMs) {
+              seeded.add(o.id);
+            }
+          }
+          setSeenOrderIds(seeded);
+          saveSeenOrderIds(seeded);
+        }
+        return;
+      }
+
+      const newlyArrived = liveOrders.filter((o) => !knownOrderIdsRef.current.has(o.id));
+      for (const o of liveOrders) {
+        knownOrderIdsRef.current.add(o.id);
+      }
+
+      if (newlyArrived.length > 0) {
+        const newest = newlyArrived[0];
+        setLiveOrderToast(newest);
+        setHighlightedOrderId(newest.id);
+        if (alertSoundRef.current) {
+          playNewOrderChime();
+        }
+        const resolvedPhone = resolveOrderCustomerPhone(newest, customersRef.current);
+        showBrowserOrderNotification(newest, resolvedPhone, langRef.current, () => {
+          setView('admin');
+          setRequestedAdminTab('orders');
+          setHighlightedOrderId(newest.id);
+          setLiveOrderToast(null);
+        });
+      }
+    });
+
+    return () => unsub();
+  }, [isAdmin]);
 
   const handleSignIn = async () => {
     setAuthError(null);
@@ -485,9 +639,14 @@ function MainApp() {
                   <button
                     type="button"
                     onClick={() => setView('admin')}
-                    className="hover:text-white whitespace-nowrap cursor-pointer font-medium text-[#E8C56C]"
+                    className="hover:text-white whitespace-nowrap cursor-pointer font-medium text-[#E8C56C] inline-flex items-center gap-1"
                   >
-                    {t.navAdmin}
+                    <span>{t.navAdmin}</span>
+                    {unseenOrdersCount > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-mono font-bold animate-pulse">
+                        {unseenOrdersCount}
+                      </span>
+                    )}
                   </button>
                 )}
                 <button
@@ -543,11 +702,16 @@ function MainApp() {
               <button
                 key={item.id}
                 onClick={() => setView(item.id)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                   view === item.id ? 'text-[#163828] dark:text-[#F0EDE4] border-b-2 border-[#C99A2E]' : 'hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === 'admin' && unseenOrdersCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-mono font-bold animate-pulse shadow">
+                    {unseenOrdersCount}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -908,6 +1072,25 @@ function MainApp() {
               setWhatsappLeads(leadsList);
               return added;
             }}
+            unseenOrderIds={unseenOrderIds}
+            highlightedOrderId={highlightedOrderId}
+            requestedTab={requestedAdminTab}
+            onClearRequestedTab={() => setRequestedAdminTab(null)}
+            alertSoundEnabled={alertSoundEnabled}
+            notifPermission={notifPermission}
+            onToggleAlertSound={toggleAlertSound}
+            onEnableBrowserNotifications={enableBrowserNotifications}
+            onMarkOrderSeen={markOrderSeen}
+            onMarkAllOrdersSeen={markAllOrdersSeen}
+            onUpdateOrderDeliveryStatus={async (order, status) => {
+              if (!user?.email) return;
+              if (status === 'DELIVERED') {
+                await adminMarkOrderDelivered(order, user.email);
+                await loadAdmin();
+              } else {
+                await adminUpdateOrderDeliveryStatus(order.id, status, user.email);
+              }
+            }}
           />
         )}
       </div>
@@ -1001,8 +1184,13 @@ function MainApp() {
                     : 'text-[#6A746E] dark:text-[#8A9991]'
                 }`}
               >
-                <div className={`p-1 rounded-xl transition-colors ${active ? 'bg-[#ECFDF5] dark:bg-[#1B2D24]' : ''}`}>
+                <div className={`relative p-1 rounded-xl transition-colors ${active ? 'bg-[#ECFDF5] dark:bg-[#1B2D24]' : ''}`}>
                   {item.icon}
+                  {item.id === 'admin' && unseenOrdersCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#C99A2E] text-[#10291D] text-[9px] font-mono font-bold flex items-center justify-center animate-pulse shadow">
+                      {unseenOrdersCount}
+                    </span>
+                  )}
                 </div>
                 <span className={`text-[10px] leading-none truncate max-w-[68px] ${active ? 'font-semibold' : 'font-medium'}`}>
                   {item.label}
@@ -1012,6 +1200,69 @@ function MainApp() {
           })}
         </div>
       </nav>
+
+      {/* Live Floating New Order Notification Toast for Admin (Visible on any tab) */}
+      {isAdmin && liveOrderToast && (() => {
+        const phone = resolveOrderCustomerPhone(liveOrderToast, customers);
+        const msg = buildOrderBillMessage(liveOrderToast, settings, lang);
+        const waUrl = buildWhatsAppUrl(phone, msg) || buildWhatsAppShareUrl(msg);
+        return (
+          <div className="fixed top-16 md:top-20 right-3 left-3 md:left-auto md:w-[360px] z-50 no-print">
+            <div className="bg-[#FFFBEB] dark:bg-[#24200F] border-2 border-[#C99A2E] rounded-2xl shadow-2xl p-4 space-y-2.5 ring-4 ring-[#C99A2E]/25">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-8 h-8 rounded-xl bg-[#C99A2E] text-[#10291D] flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4 animate-bounce" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#92400E] dark:text-[#E8C56C]">
+                      {tr(lang, 'नवीन ऑर्डर आली आहे!', 'नया ऑर्डर आया है!', 'New Order Received!')}
+                    </p>
+                    <p className="font-mono text-[11px] font-semibold text-[#161B18] dark:text-[#F0EDE4]">
+                      {liveOrderToast.orderNumber} · {formatINR(liveOrderToast.finalPayable)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLiveOrderToast(null)}
+                  aria-label="Dismiss notification"
+                  className="p-1 text-[#6A746E] hover:text-[#161B18] dark:text-[#B2BDB7] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="text-xs bg-white/80 dark:bg-[#0F1A14]/70 rounded-xl px-3 py-2 border border-[#E0D6BC] dark:border-[#2E483C]">
+                <p className="font-bold text-[#161B18] dark:text-[#F0EDE4]">{liveOrderToast.customerName}</p>
+                {phone && <p className="font-mono font-semibold text-[#163828] dark:text-[#8FD8B0] mt-0.5">{phone}</p>}
+                <p className="text-[11px] text-[#4A544E] dark:text-[#B2BDB7] mt-0.5 truncate">{liveOrderToast.itemSummary}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => openOrderInAdmin(liveOrderToast.id)}
+                  className="py-2 px-3 rounded-xl bg-[#1D352B] dark:bg-[#23543D] text-white text-xs font-semibold hover:bg-[#274639] cursor-pointer"
+                >
+                  {tr(lang, 'ऑर्डर पहा', 'ऑर्डर देखें', 'View Order')}
+                </button>
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    markOrderSeen(liveOrderToast.id);
+                    setLiveOrderToast(null);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#15803D] text-white text-xs font-semibold hover:bg-[#166534]"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>{tr(lang, 'WhatsApp पावती', 'WhatsApp रसीद', 'WhatsApp')}</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Auto-shown Direct App Install / Create Shortcut Prompt */}
       <PWAInstallBanner lang={lang} />

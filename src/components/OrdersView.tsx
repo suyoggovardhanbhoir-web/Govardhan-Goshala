@@ -55,7 +55,11 @@ export const OrdersView: React.FC<Props> = ({ lang, settings, orders, invoices, 
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="font-mono text-sm font-semibold text-[#161B18] dark:text-[#ECF1EE]">{ord.orderNumber}</p>
-                      <p className="text-[11px] text-[#6A746E] dark:text-[#8FA197]">
+                      <p className="text-xs font-medium text-[#161B18] dark:text-[#E2DED5] mt-0.5">
+                        {ord.customerName}
+                        {ord.customerPhone ? <span className="font-mono text-[11px] text-[#163828] dark:text-[#8FD8B0] ml-1.5">· {ord.customerPhone}</span> : null}
+                      </p>
+                      <p className="text-[11px] text-[#6A746E] dark:text-[#8FA197] mt-0.5">
                         {formatPaymentMethod(ord.paymentMethod, lang)} ·{' '}
                         <span className={paid ? 'text-[#166534] dark:text-[#6EE7B7] font-medium' : failed ? 'text-[#991B1B] dark:text-[#FCA5A5] font-medium' : 'text-[#92400E] dark:text-[#FCD34D] font-medium'}>
                           {formatStatus(ord.paymentStatus, lang)}
@@ -109,6 +113,7 @@ export const OrdersView: React.FC<Props> = ({ lang, settings, orders, invoices, 
               <thead className="bg-[#F8F8F6] dark:bg-[#192921] text-[#4A544E] dark:text-[#B4C2BA] border-b border-[#E2DED5] dark:border-[#24382E]">
                 <tr>
                   <th className="py-3 px-4 font-medium">{tr(lang, 'ऑर्डर क्र.', 'ऑर्डर क्र.', 'Order')}</th>
+                  <th className="py-3 px-4 font-medium">{tr(lang, 'नाव व मोबाईल', 'नाम व मोबाइल', 'Customer & Mobile')}</th>
                   <th className="py-3 px-4 font-medium">{tr(lang, 'उत्पादने व पॅकिंग', 'उत्पाद व पैकिंग', 'Items & Packaging')}</th>
                   <th className="py-3 px-4 font-medium text-right">{tr(lang, 'उपएकूण', 'उपयोग', 'Subtotal')}</th>
                   <th className="py-3 px-4 font-medium text-right">{t.depositLabel}</th>
@@ -126,6 +131,12 @@ export const OrdersView: React.FC<Props> = ({ lang, settings, orders, invoices, 
                   return (
                     <tr key={ord.id} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1A2A22]">
                       <td className="py-3 px-4 font-mono font-medium text-[#161B18] dark:text-[#ECF1EE]">{ord.orderNumber}</td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <p className="font-medium text-[#161B18] dark:text-[#ECF1EE]">{ord.customerName}</p>
+                        {ord.customerPhone && (
+                          <p className="font-mono text-[11px] text-[#163828] dark:text-[#8FD8B0]">{ord.customerPhone}</p>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-[#4A544E] dark:text-[#B4C2BA] max-w-[260px] truncate">{ord.itemSummary} · {ord.packagingSummary}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-[#161B18] dark:text-[#ECF1EE]">{formatINR(ord.productSubtotal)}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-[#92400E] dark:text-[#FCD34D]">{formatINR(ord.bottleDeposits)}</td>
