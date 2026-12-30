@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageCircle, Minus, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import {
   BusinessSettings,
@@ -146,11 +146,13 @@ export const CartDrawer: React.FC<Props> = ({
     }
   };
 
+  const didAutoFillNameRef = useRef(Boolean(user?.displayName));
   useEffect(() => {
-    if (user?.displayName && !customerName) {
-      setCustomerName(user.displayName);
+    if (user?.displayName && !didAutoFillNameRef.current) {
+      didAutoFillNameRef.current = true;
+      setCustomerName((cur) => cur || user.displayName || '');
     }
-  }, [user?.displayName, customerName]);
+  }, [user?.displayName]);
 
   useEffect(() => {
     if (!open) return;
@@ -176,19 +178,19 @@ export const CartDrawer: React.FC<Props> = ({
     const payload = {
       items: cart.map((item) => {
         const unitPrice = item.purchaseType === 'SUBSCRIPTION'
-          ? item.product.subscriptionPrice
-          : item.product.oneTimePrice;
+          ? (Number(item.product.subscriptionPrice) || 0)
+          : (Number(item.product.oneTimePrice) || 0);
         const pkgInfo = pkgMap[item.packagingType];
         return {
-          productId: item.product.id,
-          productName: item.product.nameEn,
+          productId: String(item.product.id || '').slice(0, 128),
+          productName: String(item.product.nameEn || item.product.nameMr || 'Product').slice(0, 120),
           purchaseType: item.purchaseType,
           unitPrice,
-          quantity: item.quantity,
+          quantity: Math.max(1, Math.min(100, Math.floor(Number(item.quantity) || 1))),
           packagingType: item.packagingType,
-          packagingChargePerUnit: pkgInfo?.packagingCharge ?? 0,
-          depositPerUnit: item.packagingType === 'GLASS_BOTTLE' ? (pkgInfo?.depositAmount ?? settings.defaultBottleDeposit) : 0,
-          taxRatePercent: item.product.taxRatePercent ?? 0
+          packagingChargePerUnit: Number(pkgInfo?.packagingCharge) || 0,
+          depositPerUnit: item.packagingType === 'GLASS_BOTTLE' ? (Number(pkgInfo?.depositAmount ?? settings.defaultBottleDeposit) || 0) : 0,
+          taxRatePercent: Number(item.product.taxRatePercent) || 0
         };
       }),
       couponCode: appliedCouponCode,
@@ -284,7 +286,12 @@ export const CartDrawer: React.FC<Props> = ({
       })
       .then((data) => {
         if (cancelled) return;
-        if (data && !data.error) {
+        if (
+          data &&
+          !data.error &&
+          typeof data.finalPayable === 'number' &&
+          Array.isArray(data.normalizedItems)
+        ) {
           setCalc(data);
         } else {
           setCalc(computeClientFallback());
@@ -311,7 +318,8 @@ export const CartDrawer: React.FC<Props> = ({
     if (cart.some((c) => !c.product.codAllowed)) {
       return { ok: false, reason: tr(lang, 'यातील काही उत्पादनांसाठी COD उपलब्ध नाही.', 'कुछ उत्पादों के लिए COD उपलब्ध नहीं है।', 'One or more items do not allow COD.') };
     }
-    if (pincode && settings.allowedPincodes.length > 0 && !settings.allowedPincodes.includes(pincode.trim())) {
+    const allowedPins = Array.isArray(settings.allowedPincodes) ? settings.allowedPincodes : [];
+    if (pincode && allowedPins.length > 0 && !allowedPins.includes(pincode.trim())) {
       return {
         ok: false,
         reason: tr(
@@ -473,7 +481,7 @@ export const CartDrawer: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-stretch justify-center md:justify-end bg-black/55 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-[60] flex items-end md:items-stretch justify-center md:justify-end bg-black/55 backdrop-blur-[2px]">
       <div className="bg-white dark:bg-[#14211B] w-full md:max-w-md h-[92vh] md:h-full rounded-t-3xl md:rounded-none flex flex-col shadow-2xl border-t md:border-t-0 md:border-l border-[#E2DED5] dark:border-[#24382E] overflow-hidden">
         {/* Mobile sheet drag handle */}
         <div className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0">
@@ -570,8 +578,9 @@ export const CartDrawer: React.FC<Props> = ({
                         <span className="w-6 text-center text-xs font-mono tabular-nums text-[#161B18] dark:text-[#F0EDE4]">{item.quantity}</span>
                         <button
                           type="button"
+                          disabled={item.quantity >= 100}
                           onClick={() => onUpdateQty(item.key, 1)}
-                          className="w-8 h-8 flex items-center justify-center rounded-lg border border-[#D8D3C8] dark:border-[#24382E] text-[#161B18] dark:text-[#F0EDE4] hover:bg-[#F3F1EC] dark:hover:bg-[#1B2D24] cursor-pointer"
+                          className="w-8 h-8 flex items-center justify-center rounded-lg border border-[#D8D3C8] dark:border-[#24382E] text-[#161B18] dark:text-[#F0EDE4] hover:bg-[#F3F1EC] dark:hover:bg-[#1B2D24] disabled:opacity-40 cursor-pointer"
                           aria-label="Increase quantity"
                         >
                           <Plus className="w-3.5 h-3.5" />

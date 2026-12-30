@@ -300,20 +300,25 @@ export async function placeCustomerOrder(order: OrderRecord): Promise<InvoiceRec
 
     for (const item of order.items) {
       const itemId = makeId('oi');
+      const safeQty = Math.max(1, Math.min(100, Math.floor(Number(item.quantity) || 1)));
+      const safeUnitPrice = Math.max(0, Number(item.unitPrice) || 0);
+      const safePack = Math.max(0, Number(item.packagingCharge) || 0);
+      const safeDep = Math.max(0, Number(item.bottleDeposit) || 0);
+      const safeTax = Math.max(0, Number(item.taxAmount) || 0);
       batch.set(doc(db, 'order_items', itemId), {
         id: itemId,
         orderId: order.id,
         userId: order.userId,
-        productId: item.productId,
-        productName: item.productName,
-        quantity: item.quantity,
-        purchaseType: item.purchaseType,
-        unitPrice: item.unitPrice,
+        productId: String(item.productId || 'item').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128) || 'item',
+        productName: String(item.productName || 'Product').slice(0, 120),
+        quantity: safeQty,
+        purchaseType: item.purchaseType === 'SUBSCRIPTION' ? 'SUBSCRIPTION' : 'ONE_TIME',
+        unitPrice: safeUnitPrice,
         packagingType: item.packagingType,
-        packagingCharge: item.packagingCharge,
-        bottleDeposit: item.bottleDeposit,
-        taxAmount: item.taxAmount,
-        lineTotal: item.lineTotal
+        packagingCharge: safePack,
+        bottleDeposit: safeDep,
+        taxAmount: safeTax,
+        lineTotal: Math.max(0, Number(item.lineTotal) || (safeUnitPrice * safeQty + safePack + safeDep + safeTax))
       });
     }
 

@@ -18,6 +18,7 @@ import { ASSETS, DOMBIVLI_VILLAGES, UNIT_OPTIONS } from '../lib/defaults';
 import { formatCategoryCode, formatINR, formatPackaging, getLocalizedDesc, getLocalizedName, tr, TRANSLATIONS } from '../lib/i18n';
 import { getOrCreateGuestId, loadLocalRandomCustomers, saveLocalRandomCustomer } from '../lib/guestSession';
 import { buildOrderBillMessage, buildWhatsAppShareUrl, buildWhatsAppUrl } from '../lib/whatsapp';
+import { sanitizeSafeImageUrl } from '../lib/urlSafety';
 import { VoiceField } from './VoiceInputButton';
 import { ProductVisual } from './ProductVisual';
 
@@ -55,6 +56,13 @@ function parseUnitMeta(val: string): { dim: 'vol' | 'wt' | 'cnt'; amount: number
   return { dim: 'cnt', amount: 1 };
 }
 
+function getSupportedPackaging(p: Product | undefined): PackagingCode[] {
+  if (p && Array.isArray(p.supportedPackaging) && p.supportedPackaging.length > 0) {
+    return p.supportedPackaging;
+  }
+  return ['MILK_POUCH'];
+}
+
 interface Props {
   lang: LangCode;
   products: Product[];
@@ -67,7 +75,7 @@ interface Props {
   user: { uid: string; email: string | null; displayName: string | null } | null;
   onSignIn: () => Promise<void>;
   onToggleWishlist: (productId: string) => void;
-  onAddToCart: (product: Product, purchaseType: PurchaseType, packagingType: PackagingCode) => void;
+  onAddToCart: (product: Product, purchaseType: PurchaseType, packagingType: PackagingCode, qty?: number) => void;
   onQuickPlaceOrder: (order: OrderRecord) => Promise<void>;
   onGoToSubscribe: (product: Product) => void;
 }
@@ -201,9 +209,10 @@ export const StorefrontView: React.FC<Props> = ({
     : effectiveQoUnit;
 
   const effectiveQoPurchaseType: PurchaseType = qoProduct?.subscriptionEnabled ? qoPurchaseType : 'ONE_TIME';
-  const effectiveQoPkg: PackagingCode = qoProduct?.supportedPackaging.includes(qoPackaging)
+  const qoPkgList = getSupportedPackaging(qoProduct);
+  const effectiveQoPkg: PackagingCode = qoPkgList.includes(qoPackaging)
     ? qoPackaging
-    : (qoProduct?.supportedPackaging.includes('GLASS_BOTTLE') ? 'GLASS_BOTTLE' : (qoProduct?.supportedPackaging[0] || 'MILK_POUCH'));
+    : (qoPkgList.includes('GLASS_BOTTLE') ? 'GLASS_BOTTLE' : qoPkgList[0]);
 
   const unitScale = useMemo(() => {
     const selMeta = parseUnitMeta(effectiveQoUnit);
@@ -302,8 +311,8 @@ export const StorefrontView: React.FC<Props> = ({
         const lineDep = l.depositPerUnit * l.quantity;
         const linePkg = l.packagingChargePerUnit * l.quantity;
         return {
-          productId: l.product.id,
-          productName: `${getLocalizedName(l.product, lang)} (${l.unitLabel})`,
+          productId: String(l.product.id || '').slice(0, 128),
+          productName: `${getLocalizedName(l.product, lang)} (${l.unitLabel})`.slice(0, 120),
           purchaseType: l.purchaseType,
           quantity: l.quantity,
           unitPrice: l.unitPrice,
@@ -338,16 +347,19 @@ export const StorefrontView: React.FC<Props> = ({
             freeDeliveryAbove: settings.freeDeliveryAbove
           })
         });
-        const data = await res.json();
-        if (res.ok && !data.error) {
-          productSubtotal = data.productSubtotal;
-          packagingCharges = data.packagingCharges;
-          bottleDeposits = data.bottleDeposits;
-          deliveryCharges = data.deliveryCharges;
-          taxes = data.taxes;
-          finalPayable = data.finalPayable;
-          bottleCountIssued = data.bottleCountIssued;
-          normalizedItems = data.normalizedItems;
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data && !data.error && typeof data.finalPayable === 'number' && Array.isArray(data.normalizedItems)) {
+            productSubtotal = data.productSubtotal;
+            packagingCharges = data.packagingCharges;
+            bottleDeposits = data.bottleDeposits;
+            deliveryCharges = data.deliveryCharges;
+            taxes = data.taxes;
+            finalPayable = data.finalPayable;
+            bottleCountIssued = data.bottleCountIssued;
+            normalizedItems = data.normalizedItems;
+          }
         }
       } catch {
         // Fallback to identical client breakdown
@@ -442,20 +454,19 @@ export const StorefrontView: React.FC<Props> = ({
         (category === 'A2_MILK' && p.nameEn.toLowerCase().includes('a2'));
       const matchesQuery =
         !q ||
-        p.nameEn.toLowerCase().includes(q) ||
-        p.nameMr.toLowerCase().includes(q) ||
-        p.nameHi.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q);
+        (p.nameEn || '').toLowerCase().includes(q) ||
+        (p.nameMr || '').toLowerCase().includes(q) ||
+        (p.nameHi || '').toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q);
       return matchesCat && matchesQuery;
     });
   }, [products, category, searchQuery]);
 
   const getProductSelection = (p: Product) => {
     const pType: PurchaseType = p.subscriptionEnabled ? (selectedType[p.id] || 'ONE_TIME') : 'ONE_TIME';
-    const defaultPkg = p.supportedPackaging.includes('GLASS_BOTTLE')
-      ? 'GLASS_BOTTLE'
-      : p.supportedPackaging[0] || 'MILK_POUCH';
-    const pkg: PackagingCode = p.supportedPackaging.includes(selectedPkg[p.id])
+    const pkgList = getSupportedPackaging(p);
+    const defaultPkg = pkgList.includes('GLASS_BOTTLE') ? 'GLASS_BOTTLE' : pkgList[0];
+    const pkg: PackagingCode = pkgList.includes(selectedPkg[p.id])
       ? selectedPkg[p.id]
       : defaultPkg;
     return { pType, pkg };
@@ -515,8 +526,8 @@ export const StorefrontView: React.FC<Props> = ({
   };
 
   const glassDeposit = pkgMap.GLASS_BOTTLE?.depositAmount ?? settings.defaultBottleDeposit ?? 30;
-  const heroSrc = settings.heroBannerUrl || ASSETS.hero;
-  const logoSrc = settings.brandLogoUrl || ASSETS.logo;
+  const heroSrc = sanitizeSafeImageUrl(settings.heroBannerUrl) || ASSETS.hero;
+  const logoSrc = sanitizeSafeImageUrl(settings.brandLogoUrl) || ASSETS.logo;
   const tagline = lang === 'mr'
     ? (settings.taglineMr || 'शुद्धतेची परंपरा, विश्वासाची चव!')
     : lang === 'hi'
@@ -524,92 +535,126 @@ export const StorefrontView: React.FC<Props> = ({
     : (settings.taglineEn || 'Pure Gir Cow Dairy Products');
 
   return (
-    <div className="space-y-16 lg:space-y-24 pb-16">
-      {/* Section 1: Devotional Heritage Hero Banner (Krishna + Gir Cow & Calf + Goshala) */}
-      <section className="relative bg-[#163828] text-white overflow-hidden">
-        <img
-          src={heroSrc}
-          alt="Lord Shri Krishna with Gir cow and calf in sunlit green Govardhan Goshala"
-          referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-50"
+    <div className="space-y-16 lg:space-y-24 pb-20">
+      {/* Section 1: Asymmetric Royal Heritage Hero Showcase */}
+      <section className="relative bg-[#0E271C] text-white overflow-hidden border-b border-[#C99A2E]/35">
+        {/* Soft Ambient Golden Glow — no loud neon gradients */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(201,154,46,0.20),transparent_58%),radial-gradient(ellipse_at_bottom_left,rgba(16,41,29,0.95),rgba(10,27,19,0.98))]"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#10291D]/95 via-[#163828]/80 to-[#163828]/35" />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 opacity-[0.06] bg-[radial-gradient(#E8C56C_1px,transparent_1px)] [background-size:28px_28px]"
+        />
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24">
-          <div className="max-w-2xl space-y-5">
-            <div className="flex items-center gap-3.5">
-              <img
-                src={logoSrc}
-                alt="Govardhan Goshala emblem"
-                referrerPolicy="no-referrer"
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover border-2 border-[#C99A2E] bg-[#FBF8F0] shrink-0"
-              />
-              <div>
-                <p className="text-xs sm:text-sm font-medium text-[#E8C56C] tracking-wide">
-                  {tagline}
-                </p>
-                <p className="text-xs text-white/80">{t.heroKicker}</p>
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-16 sm:pb-20 lg:pt-20 lg:pb-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Editorial Copy Column */}
+            <div className="lg:col-span-6 space-y-6">
+              <div className="flex items-center gap-4">
+                <div className="p-1 rounded-full border border-[#C99A2E]/70 bg-[#0E271C] shrink-0">
+                  <img
+                    src={logoSrc}
+                    alt="Mauli Govardhan Goshala emblem"
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover border border-[#E8C56C]/50 bg-[#FBF8F0]"
+                  />
+                </div>
+                <div className="border-l border-[#C99A2E]/40 pl-3.5">
+                  <p className="text-xs sm:text-sm font-medium text-[#E8C56C] tracking-wide">
+                    {tagline}
+                  </p>
+                  <p className="text-xs text-white/75 mt-0.5">{t.heroKicker}</p>
+                </div>
+              </div>
+
+              <h1 className="font-display text-[clamp(2.3rem,4.4vw,3.9rem)] font-semibold leading-[1.08] tracking-tight text-[#FAF6EC] [text-wrap:balance]">
+                {t.heroTitle}
+              </h1>
+
+              <div className="w-20 h-[1.5px] bg-[#C99A2E]/80" aria-hidden="true" />
+
+              <p className="text-base text-[#DFE7E2] leading-relaxed max-w-xl">
+                {t.heroSub}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3.5 pt-2">
+                <a
+                  href="#catalog"
+                  className="inline-flex items-center gap-2 px-6 py-3 bg-[#C99A2E] text-[#0E271C] text-sm font-semibold rounded-sm hover:bg-[#D9AC42] transition-colors whitespace-nowrap shrink-0"
+                >
+                  {t.shopNow}
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                <a
+                  href="#quick-order"
+                  className="inline-flex items-center gap-2 px-5 py-3 border border-[#E8C56C]/45 text-[#FAF6EC] text-sm font-medium rounded-sm hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {tr(lang, 'थेट ऑर्डर करा', 'सीधा ऑर्डर करें', 'Quick Order')}
+                </a>
               </div>
             </div>
 
-            <h1 className="font-display text-[clamp(2.2rem,4.5vw,3.8rem)] font-semibold leading-[1.1] tracking-tight text-[#FBF8F0] [text-wrap:balance]">
-              {t.heroTitle}
-            </h1>
-
-            <p className="text-base text-[#E6ECE8] leading-relaxed max-w-xl">
-              {t.heroSub}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-4 pt-2">
-              <a
-                href="#catalog"
-                className="inline-flex items-center gap-2 px-6 py-3 bg-[#C99A2E] text-[#10291D] text-sm font-semibold rounded-lg hover:bg-[#D8AB3E] transition-colors whitespace-nowrap shrink-0"
-              >
-                {t.shopNow}
-                <ArrowRight className="w-4 h-4" />
-              </a>
-              <a
-                href="#our-goshala"
-                className="inline-flex items-center gap-2 px-5 py-3 border border-white/35 text-white text-sm font-medium rounded-lg hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
-              >
-                {lang === 'mr' ? 'आमची गोशाळा' : lang === 'hi' ? 'हमारी गोशाला' : 'Our Goshala'}
-              </a>
+            {/* Museum-Framed Hero Photograph Column */}
+            <div className="lg:col-span-6">
+              <div className="brass-corner mx-1 sm:mx-2">
+                <div className="relative rounded-sm overflow-hidden border border-[#C99A2E]/45 bg-[#122D21] shadow-2xl shadow-black/35">
+                  <img
+                    src={heroSrc}
+                    alt="Lord Shri Krishna with Gir cow and calf in sunlit green Mauli Govardhan Goshala"
+                    referrerPolicy="no-referrer"
+                    className="w-full aspect-[4/3] object-cover"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0B1E16]/85 via-[#0B1E16]/30 to-transparent px-4 sm:px-5 pt-10 pb-3.5 flex items-center justify-between gap-3 text-[11px] text-[#FAF6EC]/90">
+                    <span className="font-display tracking-wide">
+                      {tr(lang, 'माऊली गोवर्धन गोशाळा · महाराष्ट्र', 'माऊली गोवर्धन गोशाला · महाराष्ट्र', 'Mauli Govardhan Goshala · Maharashtra')}
+                    </span>
+                    <span className="font-mono text-[#E8C56C] tabular-nums">
+                      {tr(lang, 'A2 · शुद्ध देशी', 'A2 · शुद्ध देसी', 'A2 · Shuddh Deshi')}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Slim Golden Key Pillars Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 mt-12 pt-8 border-t border-white/20 text-xs sm:text-sm">
-            <div>
+          {/* Slim Brass-Ruled Key Pillars Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-0 mt-12 lg:mt-16 pt-8 border-t border-[#C99A2E]/30 text-xs sm:text-sm">
+            <div className="lg:pr-6">
               <p className="font-mono text-base font-semibold text-[#E8C56C] tabular-nums">₹100 / ₹90</p>
-              <p className="text-white/80 mt-0.5">{tr(lang, 'एकदा खरेदी आणि सबस्क्रिप्शन दर', 'एकमुश्त व सब्सक्रिप्शन दर', 'Dual One Time & Subscription price')}</p>
+              <p className="text-white/75 mt-1">{tr(lang, 'एकदा खरेदी आणि सबस्क्रिप्शन दर', 'एकमुश्त व सब्सक्रिप्शन दर', 'Dual One Time & Subscription price')}</p>
             </div>
-            <div>
+            <div className="lg:px-6 lg:border-l lg:border-[#C99A2E]/25">
               <p className="font-mono text-base font-semibold text-[#E8C56C] tabular-nums">₹{glassDeposit} {t.depositLabel}</p>
-              <p className="text-white/80 mt-0.5">{tr(lang, 'काचेची बाटली परत केल्यावर क्रेडिट', 'कांच की बोतल वापसी पर क्रेडिट', 'Refundable reusable glass bottle')}</p>
+              <p className="text-white/75 mt-1">{tr(lang, 'काचेची बाटली परत केल्यावर क्रेडिट', 'कांच की बोतल वापसी पर क्रेडिट', 'Refundable reusable glass bottle')}</p>
             </div>
-            <div>
+            <div className="lg:px-6 lg:border-l lg:border-[#C99A2E]/25">
               <p className="font-mono text-base font-semibold text-[#E8C56C] tabular-nums">UPI · COD</p>
-              <p className="text-white/80 mt-0.5">{tr(lang, 'ऑनलाइन आणि रोख पेमेंट', 'ऑनलाइन व नकद भुगतान', 'Razorpay/UPI & Cash on Delivery')}</p>
+              <p className="text-white/75 mt-1">{tr(lang, 'ऑनलाइन आणि रोख पेमेंट', 'ऑनलाइन व नकद भुगतान', 'Razorpay/UPI & Cash on Delivery')}</p>
             </div>
-            <div>
+            <div className="lg:pl-6 lg:border-l lg:border-[#C99A2E]/25">
               <p className="font-mono text-base font-semibold text-[#E8C56C] tabular-nums">
                 {tr(lang, `वेळ ${settings.deliveryCutoffTime || '21:00'}`, `समय ${settings.deliveryCutoffTime || '21:00'}`, `Cutoff ${settings.deliveryCutoffTime || '21:00'}`)}
               </p>
-              <p className="text-white/80 mt-0.5">{tr(lang, 'सकाळी ताजी गोशाळा डिलिव्हरी', 'सुबह ताज़ा गोशाला डिलीवरी', 'Next-morning dispatch schedule')}</p>
+              <p className="text-white/75 mt-1">{tr(lang, 'सकाळी ताजी गोशाळा डिलिव्हरी', 'सुबह ताज़ा गोशाला डिलीवरी', 'Next-morning dispatch schedule')}</p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Section 2: Customer Quick Order Box (Select Product -> Unit -> Qty -> See Price -> Confirm Order) */}
-      <section id="quick-order" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 -mt-6 sm:-mt-8 lg:-mt-12 relative z-10">
-        <div className="bg-[#FBF8F0] dark:bg-[#14211B] border border-[#C99A2E]/50 dark:border-[#2C4639] rounded-2xl p-4 sm:p-7 shadow-md space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E0D6BC] dark:border-[#24382E] pb-3.5">
+      {/* Section 2: Artisanal Ledger Quick Order Desk */}
+      <section id="quick-order" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 -mt-8 sm:-mt-10 lg:-mt-14 relative z-10">
+        <div className="bg-[#FFFDF8] dark:bg-[#121E18] border border-[#D9CFAF] dark:border-[#263C31] border-t-2 border-t-[#C99A2E] rounded-sm p-5 sm:p-8 shadow-lg shadow-[#0E271C]/8 dark:shadow-black/30 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E6DEC8] dark:border-[#22352B] pb-4">
             <div>
-              <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#163828] dark:text-[#8FD8B0]">
+              <p className="text-[11px] font-mono tracking-wider uppercase text-[#9E7828] dark:text-[#E8C56C] mb-1">
+                {tr(lang, '०१ · त्वरित ऑर्डर डेस्क', '01 · त्वरित ऑर्डर डेस्क', '01 · Quick Order Desk')}
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#112F22] dark:text-[#EBF2EE] tracking-tight">
                 {tr(lang, 'थेट ऑर्डर करा (Quick Order)', 'सीधा ऑर्डर करें (Quick Order)', 'Quick Order')}
               </h2>
-              <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-0.5">
+              <p className="text-xs sm:text-sm text-[#4A544E] dark:text-[#A9B7AF] mt-1">
                 {tr(
                   lang,
                   'उत्पादन, एकक आणि किती हवे ते निवडा — किंमत त्वरित पहा आणि येथूनच ऑर्डर कन्फर्म करा.',
@@ -619,7 +664,7 @@ export const StorefrontView: React.FC<Props> = ({
               </p>
             </div>
             {qoLines.length > 0 && (
-              <span className="text-xs font-medium text-[#163828] dark:text-[#8FD8B0] bg-[#163828]/10 dark:bg-[#1B2D24] px-3 py-1 rounded-lg">
+              <span className="text-xs font-medium text-[#163828] dark:text-[#8FD8B0] border-b border-[#C99A2E] pb-0.5 tabular-nums">
                 {tr(lang, `निवडलेली उत्पादने: ${qoLines.length}`, `चुने गए उत्पाद: ${qoLines.length}`, `Selected Items: ${qoLines.length}`)}
               </span>
             )}
@@ -641,8 +686,9 @@ export const StorefrontView: React.FC<Props> = ({
                     const next = availableProducts.find((p) => p.id === pid);
                     if (next) {
                       setQoUnit(next.variantLabel);
-                      if (!next.supportedPackaging.includes(qoPackaging)) {
-                        setQoPackaging(next.supportedPackaging[0] || 'MILK_POUCH');
+                      const nextPkgs = getSupportedPackaging(next);
+                      if (!nextPkgs.includes(qoPackaging)) {
+                        setQoPackaging(nextPkgs[0]);
                       }
                     }
                     setQoFeedback(null);
@@ -731,7 +777,7 @@ export const StorefrontView: React.FC<Props> = ({
                   onChange={(e) => setQoPackaging(e.target.value as PackagingCode)}
                   className="w-full px-3 py-2.5 bg-white dark:bg-[#0F1A14] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-sm text-[#161B18] dark:text-[#F0EDE4] focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
                 >
-                  {qoProduct.supportedPackaging.map((pkgCode) => {
+                  {qoPkgList.map((pkgCode) => {
                     const info = pkgMap[pkgCode];
                     const dep = pkgCode === 'GLASS_BOTTLE' ? (info?.depositAmount ?? glassDeposit) : 0;
                     const label = info ? getLocalizedName(info, lang) : formatPackaging(pkgCode, lang);
@@ -833,9 +879,7 @@ export const StorefrontView: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   if (qoProduct) {
-                    for (let i = 0; i < qoQty; i += 1) {
-                      onAddToCart(qoProduct, effectiveQoPurchaseType, effectiveQoPkg);
-                    }
+                    onAddToCart(qoProduct, effectiveQoPurchaseType, effectiveQoPkg, qoQty);
                     setJustAdded('quick-bar');
                     setTimeout(() => setJustAdded((cur) => (cur === 'quick-bar' ? null : cur)), 1200);
                   }
@@ -1084,13 +1128,16 @@ export const StorefrontView: React.FC<Props> = ({
       </section>
 
       {/* Section 3: Editable Product Categories + Dual Pricing Catalog */}
-      <section id="catalog" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <section id="catalog" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-7 sm:space-y-9">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 pb-4 border-b border-[#E2D9C2] dark:border-[#22352B]">
           <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#F0EDE4] tracking-tight">
+            <p className="text-[11px] font-mono tracking-wider uppercase text-[#9E7828] dark:text-[#E8C56C] mb-1.5">
+              {tr(lang, '०२ · शुद्ध गोशाळा उत्पादने', '02 · शुद्ध गोशाला उत्पाद', '02 · Fresh Goshala Collection')}
+            </p>
+            <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#112F22] dark:text-[#F0EDE4] tracking-tight [text-wrap:balance]">
               {t.dualPricingTitle}
             </h2>
-            <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mt-1">
+            <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mt-1.5 max-w-xl">
               {tr(
                 lang,
                 'एकदा खरेदी किंवा सबस्क्रिप्शन दर निवडा आणि उपलब्ध पॅकिंग पहा.',
@@ -1106,17 +1153,19 @@ export const StorefrontView: React.FC<Props> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={tr(lang, 'उत्पादन शोधा...', 'उत्पाद खोजें...', 'Search products...')}
-              className="w-full pl-9 pr-9 py-2.5 bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-xl text-xs focus:outline-none focus:border-[#163828] dark:focus:border-[#8FD8B0]"
+              className="w-full pl-9 pr-9 py-2.5 bg-[#FFFDF8] dark:bg-[#121E18] text-[#161B18] dark:text-[#F0EDE4] placeholder:text-[#8A9991] border border-[#D4CBB4] dark:border-[#24382E] rounded-sm text-xs focus:outline-none focus:border-[#C99A2E]"
             />
           </VoiceField>
         </div>
 
-        {/* 8 Editable Category Tabs */}
-        <div className="flex items-center gap-1.5 p-1.5 bg-[#EFECE2] dark:bg-[#14211B] border border-transparent dark:border-[#24382E] rounded-xl overflow-x-auto no-scrollbar">
+        {/* 8 Editable Category Tabs — refined underline rail */}
+        <div className="flex items-center gap-2 sm:gap-5 border-b border-[#E2D9C2] dark:border-[#22352B] overflow-x-auto no-scrollbar">
           <button
             onClick={() => setCategory('ALL')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              category === 'ALL' ? 'bg-[#163828] dark:bg-[#23543D] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7] hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
+            className={`pb-3 px-1.5 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+              category === 'ALL'
+                ? 'border-[#C99A2E] text-[#112F22] dark:text-[#F0EDE4] font-semibold'
+                : 'border-transparent text-[#6A746E] dark:text-[#98A8A0] hover:text-[#112F22] dark:hover:text-[#F0EDE4]'
             }`}
           >
             {t.categoryAll}
@@ -1125,8 +1174,10 @@ export const StorefrontView: React.FC<Props> = ({
             <button
               key={cat.id}
               onClick={() => setCategory(cat.slug)}
-              className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                category === cat.slug ? 'bg-[#163828] dark:bg-[#23543D] text-white' : 'text-[#4A544E] dark:text-[#B2BDB7] hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
+              className={`pb-3 px-1.5 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                category === cat.slug
+                  ? 'border-[#C99A2E] text-[#112F22] dark:text-[#F0EDE4] font-semibold'
+                  : 'border-transparent text-[#6A746E] dark:text-[#98A8A0] hover:text-[#112F22] dark:hover:text-[#F0EDE4]'
               }`}
             >
               {getLocalizedName(cat, lang)}
@@ -1135,7 +1186,7 @@ export const StorefrontView: React.FC<Props> = ({
         </div>
 
         {activeProducts.length === 0 ? (
-          <div className="bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-2xl p-12 text-center text-sm text-[#6A746E] dark:text-[#8A9991]">
+          <div className="bg-[#FFFDF8] dark:bg-[#121E18] border border-[#E2D9C2] dark:border-[#24382E] rounded-sm p-12 text-center text-sm text-[#6A746E] dark:text-[#8A9991]">
             {tr(
               lang,
               'तुमच्या शोधानुसार कोणतेही उत्पादन सापडले नाही. कृपया शोध रिकामा करून पुन्हा पहा.',
@@ -1144,7 +1195,7 @@ export const StorefrontView: React.FC<Props> = ({
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
             {activeProducts.map((product) => {
               const { pType, pkg } = getProductSelection(product);
               const activeUnitPrice = pType === 'SUBSCRIPTION' ? product.subscriptionPrice : product.oneTimePrice;
@@ -1158,36 +1209,36 @@ export const StorefrontView: React.FC<Props> = ({
               return (
                 <article
                   key={product.id}
-                  className="flex flex-col bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-2xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5"
+                  className="group flex flex-col bg-[#FFFDF8] dark:bg-[#121E18] border border-[#E2D9C2] dark:border-[#24382E] hover:border-[#C99A2E]/75 dark:hover:border-[#C99A2E]/60 rounded-sm overflow-hidden transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-[#0E271C]/6 dark:hover:shadow-black/30"
                 >
-                  <div className="relative aspect-[4/3] w-full bg-[#EFECE2] dark:bg-[#0F1A14] overflow-hidden">
+                  <div className="relative aspect-[4/3] w-full bg-[#EFE9DC] dark:bg-[#0D1712] overflow-hidden border-b border-[#EAE2CE] dark:border-[#1E2F26]">
                     <ProductVisual product={product} alt={getLocalizedName(product, lang)} />
                     <button
                       type="button"
                       onClick={() => onToggleWishlist(product.id)}
                       aria-label={isSaved ? tr(lang, 'विशलिस्ट मधून काढा', 'पसंदीदा से हटाएं', 'Remove from wishlist') : tr(lang, 'विशलिस्ट मध्ये जतन करा', 'पसंदीदा में सहेजें', 'Save to wishlist')}
-                      className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/90 dark:bg-[#14211B]/90 flex items-center justify-center border border-[#E0D6BC] dark:border-[#24382E] hover:bg-white dark:hover:bg-[#1B2D24] cursor-pointer"
+                      className="absolute top-3 right-3 w-9 h-9 rounded-full bg-[#FFFDF8]/92 dark:bg-[#121E18]/90 backdrop-blur-sm flex items-center justify-center border border-[#D9CFAF] dark:border-[#2A4035] hover:border-[#C99A2E] transition-colors cursor-pointer"
                     >
                       <Heart className={`w-4 h-4 ${isSaved ? 'fill-[#991B1B] text-[#991B1B] dark:fill-[#F87171] dark:text-[#F87171]' : 'text-[#4A544E] dark:text-[#B2BDB7]'}`} />
                     </button>
                   </div>
 
-                  <div className="flex-1 flex flex-col p-4 sm:p-5">
-                    <div className="flex items-center justify-between text-xs text-[#6A746E] dark:text-[#8A9991] mb-1.5">
+                  <div className="flex-1 flex flex-col p-5 sm:p-6">
+                    <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-[#9E7828] dark:text-[#E8C56C] mb-1.5">
                       <span>{formatCategoryCode(product.category, lang)}</span>
-                      <span className="font-mono tabular-nums">{product.variantLabel}</span>
+                      <span className="tabular-nums text-[#6A746E] dark:text-[#8A9991]">{product.variantLabel}</span>
                     </div>
 
-                    <h3 className="text-lg font-semibold text-[#161B18] dark:text-[#F0EDE4] leading-snug">
+                    <h3 className="font-display text-xl font-semibold text-[#112F22] dark:text-[#F0EDE4] leading-snug">
                       {getLocalizedName(product, lang)}
                     </h3>
-                    <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1 mb-4 line-clamp-2 min-h-[2.25rem]">
+                    <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1.5 mb-4 line-clamp-2 min-h-[2.25rem] leading-relaxed">
                       {getLocalizedDesc(product, lang)}
                     </p>
 
-                    <div className="flex items-baseline justify-between pb-3 mb-3 border-b border-[#EFECE2] dark:border-[#1E2F26] text-xs">
+                    <div className="flex items-baseline justify-between pb-3.5 mb-3.5 border-b border-[#EAE2CE] dark:border-[#1E2F26] text-xs">
                       <span className="text-[#4A544E] dark:text-[#B2BDB7]">
-                        {t.oneTime}: <strong className="font-mono text-[#161B18] dark:text-[#F0EDE4] tabular-nums">{formatINR(product.oneTimePrice)}</strong>
+                        {t.oneTime}: <strong className="font-mono text-[#112F22] dark:text-[#F0EDE4] tabular-nums">{formatINR(product.oneTimePrice)}</strong>
                       </span>
                       {product.subscriptionEnabled && (
                         <span className="text-[#166534] dark:text-[#8FD8B0]">
@@ -1198,12 +1249,12 @@ export const StorefrontView: React.FC<Props> = ({
                     </div>
 
                     <div className="mb-3">
-                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5F1E6] dark:bg-[#0F1A14] rounded-xl">
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#F3ECE0] dark:bg-[#0D1712] rounded-sm border border-[#E6DEC8] dark:border-[#1E2F26]">
                         <button
                           type="button"
                           onClick={() => setSelectedType((prev) => ({ ...prev, [product.id]: 'ONE_TIME' }))}
-                          className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                            pType === 'ONE_TIME' ? 'bg-white dark:bg-[#1B2D24] text-[#161B18] dark:text-[#F0EDE4] shadow-sm' : 'text-[#4A544E] dark:text-[#8A9991]'
+                          className={`py-2 text-xs font-medium rounded-sm transition-colors cursor-pointer whitespace-nowrap ${
+                            pType === 'ONE_TIME' ? 'bg-[#FFFDF8] dark:bg-[#1B2D24] text-[#112F22] dark:text-[#F0EDE4] shadow-sm font-semibold' : 'text-[#4A544E] dark:text-[#8A9991]'
                           }`}
                         >
                           {t.oneTime}
@@ -1212,11 +1263,11 @@ export const StorefrontView: React.FC<Props> = ({
                           type="button"
                           disabled={!product.subscriptionEnabled}
                           onClick={() => setSelectedType((prev) => ({ ...prev, [product.id]: 'SUBSCRIPTION' }))}
-                          className={`py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                          className={`py-2 text-xs font-medium rounded-sm transition-colors whitespace-nowrap ${
                             !product.subscriptionEnabled
                               ? 'text-[#A0A7A2] dark:text-[#4D5D55] cursor-not-allowed'
                               : pType === 'SUBSCRIPTION'
-                              ? 'bg-[#163828] dark:bg-[#23543D] text-white shadow-sm cursor-pointer'
+                              ? 'bg-[#112F22] dark:bg-[#23543D] text-[#FAF6EC] shadow-sm cursor-pointer font-semibold'
                               : 'text-[#4A544E] dark:text-[#8A9991] cursor-pointer'
                           }`}
                         >
@@ -1226,7 +1277,7 @@ export const StorefrontView: React.FC<Props> = ({
                     </div>
 
                     <div className="mb-4 flex flex-wrap gap-1.5">
-                      {product.supportedPackaging.map((pkgCode) => {
+                      {getSupportedPackaging(product).map((pkgCode) => {
                         const info = pkgMap[pkgCode];
                         const isSelected = pkg === pkgCode;
                         const label = info ? getLocalizedName(info, lang) : pkgCode;
@@ -1236,10 +1287,10 @@ export const StorefrontView: React.FC<Props> = ({
                             key={pkgCode}
                             type="button"
                             onClick={() => setSelectedPkg((prev) => ({ ...prev, [product.id]: pkgCode }))}
-                            className={`flex-1 min-w-[115px] px-2.5 py-2 text-left rounded-xl border text-xs transition-colors cursor-pointer ${
+                            className={`flex-1 min-w-[115px] px-2.5 py-2 text-left rounded-sm border text-xs transition-colors cursor-pointer ${
                               isSelected
-                                ? 'border-[#163828] dark:border-[#8FD8B0] bg-[#163828]/5 dark:bg-[#112A1F] text-[#161B18] dark:text-[#F0EDE4]'
-                                : 'border-[#E0D6BC] dark:border-[#24382E] bg-white dark:bg-[#0F1A14] text-[#4A544E] dark:text-[#B2BDB7]'
+                                ? 'border-[#C99A2E] dark:border-[#E8C56C] bg-[#FAF4E4] dark:bg-[#17281F] text-[#112F22] dark:text-[#F0EDE4]'
+                                : 'border-[#E2D9C2] dark:border-[#24382E] bg-[#FFFDF8] dark:bg-[#0D1712] text-[#4A544E] dark:text-[#B2BDB7] hover:border-[#C99A2E]/60'
                             }`}
                           >
                             <div className="font-medium truncate">{label}</div>
@@ -1251,9 +1302,9 @@ export const StorefrontView: React.FC<Props> = ({
                       })}
                     </div>
 
-                    <div className="mt-auto pt-3 border-t border-[#E0D6BC] dark:border-[#24382E] flex items-center justify-between gap-3">
+                    <div className="mt-auto pt-4 border-t border-[#E2D9C2] dark:border-[#24382E] flex items-center justify-between gap-3">
                       <div>
-                        <div className="font-mono text-xl font-semibold tabular-nums text-[#161B18] dark:text-[#F0EDE4]">
+                        <div className="font-mono text-xl font-semibold tabular-nums text-[#112F22] dark:text-[#F0EDE4]">
                           {formatINR(activeUnitPrice)}
                         </div>
                         <div className="text-[11px] text-[#6A746E] dark:text-[#8A9991] font-mono tabular-nums">
@@ -1267,11 +1318,13 @@ export const StorefrontView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => handleAdd(product)}
-                        className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                          justAdded === product.id ? 'bg-[#166534] text-white' : 'bg-[#163828] dark:bg-[#23543D] text-white hover:bg-[#1F4B36] dark:hover:bg-[#2B664A]'
+                        className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-sm text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          justAdded === product.id
+                            ? 'bg-[#166534] text-white'
+                            : 'bg-[#112F22] dark:bg-[#23543D] text-[#FAF6EC] border border-[#C99A2E]/35 hover:bg-[#194230] dark:hover:bg-[#2B664A]'
                         }`}
                       >
-                        {justAdded === product.id ? <Check className="w-3.5 h-3.5" /> : null}
+                        {justAdded === product.id ? <Check className="w-3.5 h-3.5 text-[#E8C56C]" /> : null}
                         {justAdded === product.id ? t.added : t.addToCart}
                       </button>
                     </div>
@@ -1280,7 +1333,7 @@ export const StorefrontView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onGoToSubscribe(product)}
-                        className="mt-2.5 w-full py-2.5 text-xs font-medium text-[#163828] dark:text-[#8FD8B0] border border-[#163828]/25 dark:border-[#2C6B4D] rounded-xl hover:bg-[#163828]/5 dark:hover:bg-[#1B2D24] cursor-pointer"
+                        className="mt-2.5 w-full py-2.5 text-xs font-medium text-[#112F22] dark:text-[#8FD8B0] border border-[#C99A2E]/50 dark:border-[#2C6B4D] rounded-sm hover:bg-[#FAF4E4] dark:hover:bg-[#1B2D24] transition-colors cursor-pointer"
                       >
                         {t.subscribeNow} →
                       </button>
@@ -1293,25 +1346,29 @@ export const StorefrontView: React.FC<Props> = ({
         )}
       </section>
 
-      {/* Section 4: Dual Packaging Comparison */}
+      {/* Section 4: Editorial Dual Packaging Showcase */}
       <section id="packaging" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-2xl overflow-hidden">
-          <div className="lg:col-span-6 bg-[#EFECE2] dark:bg-[#0F1A14]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch bg-[#FFFDF8] dark:bg-[#121E18] border border-[#D9CFAF] dark:border-[#263C31] rounded-sm overflow-hidden">
+          <div className="lg:col-span-6 bg-[#EFE9DC] dark:bg-[#0D1712] overflow-hidden">
             <img
               src={ASSETS.packagingCompare}
               alt="Milk pouch compared side by side with reusable glass bottle"
               referrerPolicy="no-referrer"
+              loading="lazy"
               className="w-full h-72 sm:h-80 lg:h-full object-cover"
             />
           </div>
-          <div className="lg:col-span-6 p-6 sm:p-10 flex flex-col justify-center">
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-3">
+          <div className="lg:col-span-6 p-7 sm:p-11 flex flex-col justify-center">
+            <p className="text-[11px] font-mono tracking-wider uppercase text-[#9E7828] dark:text-[#E8C56C] mb-2">
+              {tr(lang, '०३ · पॅकिंग पारदर्शकता', '03 · पैकिंग पारदर्शिता', '03 · Dual Packaging Standard')}
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#112F22] dark:text-[#F0EDE4] mb-3 tracking-tight [text-wrap:balance]">
               {t.dualPackagingTitle}
             </h2>
-            <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mb-6 leading-relaxed">{t.depositNote}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-[#E0D6BC] dark:border-[#24382E]">
+            <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mb-7 leading-relaxed">{t.depositNote}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 border-t border-[#E2D9C2] dark:border-[#24382E]">
               <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#112F22] dark:text-[#F0EDE4] mb-2">
                   <Package className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0]" />
                   <span>{t.milkPouch}</span>
                 </div>
@@ -1324,8 +1381,8 @@ export const StorefrontView: React.FC<Props> = ({
                   )}
                 </p>
               </div>
-              <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-2">
+              <div className="sm:border-l sm:border-[#E2D9C2] dark:sm:border-[#24382E] sm:pl-6">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#112F22] dark:text-[#F0EDE4] mb-2">
                   <RefreshCw className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C]" />
                   <span>{t.glassBottle}</span>
                 </div>
@@ -1345,28 +1402,28 @@ export const StorefrontView: React.FC<Props> = ({
 
       {/* Section 5: Why Choose Govardhan Goshala & Our Goshala Story */}
       <section id="our-goshala" className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
             <div>
-              <p className="text-xs font-medium text-[#C99A2E] dark:text-[#E8C56C] mb-2">
-                {lang === 'mr' ? 'गोसेवा आणि शुद्धता' : lang === 'hi' ? 'गोसेवा और शुद्धता' : 'Our Heritage & Goshala'}
+              <p className="text-[11px] font-mono tracking-wider uppercase text-[#9E7828] dark:text-[#E8C56C] mb-2">
+                {lang === 'mr' ? '०४ · गोसेवा आणि शुद्धता' : lang === 'hi' ? '04 · गोसेवा और शुद्धता' : '04 · Our Heritage & Goshala'}
               </p>
-              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#161B18] dark:text-[#F0EDE4] tracking-tight">
+              <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#112F22] dark:text-[#F0EDE4] tracking-tight [text-wrap:balance]">
                 {lang === 'mr'
-                  ? 'गोवर्धन गोशाळा का निवडावी?'
+                  ? 'माऊली गोवर्धन गोशाळा का निवडावी?'
                   : lang === 'hi'
-                  ? 'गोवर्धन गोशाला क्यों चुनें?'
-                  : 'Why Choose Govardhan Goshala?'}
+                  ? 'माऊली गोवर्धन गोशाला क्यों चुनें?'
+                  : 'Why Choose Mauli Govardhan Goshala?'}
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 pt-2">
-              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
-                <Sun className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6 pt-4 border-t border-[#E2D9C2] dark:border-[#24382E]">
+              <div className="pb-5 border-b border-[#E8E0CB] dark:border-[#1E2F26]">
+                <Sun className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C] mb-2.5" />
+                <h3 className="font-display text-base font-semibold text-[#112F22] dark:text-[#F0EDE4]">
                   {tr(lang, 'देशी गीर गाय संगोपन', 'देसी गिर गाय पालन', 'Native Gir Cow Herd')}
                 </h3>
-                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1.5 leading-relaxed">
                   {tr(
                     lang,
                     'हॉर्मोन किंवा प्रतिजैविके न वापरता नैसर्गिक हिरवा चारा खाणाऱ्या देशी गीर गाईंचे शुद्ध दूध.',
@@ -1375,12 +1432,12 @@ export const StorefrontView: React.FC<Props> = ({
                   )}
                 </p>
               </div>
-              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
-                <ShieldCheck className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
+              <div className="pb-5 border-b border-[#E8E0CB] dark:border-[#1E2F26]">
+                <ShieldCheck className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0] mb-2.5" />
+                <h3 className="font-display text-base font-semibold text-[#112F22] dark:text-[#F0EDE4]">
                   {tr(lang, 'पारदर्शक किंमत प्रणाली', 'पारदर्शी कीमत प्रणाली', 'Transparent Pricing')}
                 </h3>
-                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1.5 leading-relaxed">
                   {tr(
                     lang,
                     'एकदा खरेदी व सबस्क्रिप्शन दरांमधील स्पष्ट फरक आणि काचेच्या बाटल्यांचे स्वतंत्र अनामत लेजर.',
@@ -1389,26 +1446,26 @@ export const StorefrontView: React.FC<Props> = ({
                   )}
                 </p>
               </div>
-              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
-                <RefreshCw className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
-                  {tr(lang, 'पारंपरिक बिलोना पद्धत', 'पारंपरिक बिलोना पद्धति', 'Bilona Tradition')}
+              <div className="pb-5 sm:pb-0 sm:border-b-0 border-b border-[#E8E0CB] dark:border-[#1E2F26]">
+                <RefreshCw className="w-4 h-4 text-[#163828] dark:text-[#8FD8B0] mb-2.5" />
+                <h3 className="font-display text-base font-semibold text-[#112F22] dark:text-[#F0EDE4]">
+                  {tr(lang, 'पारंपरिक शुद्ध देशी पद्धत', 'पारंपरिक शुद्ध देसी पद्धति', 'Pure Deshi Tradition')}
                 </h3>
-                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1.5 leading-relaxed">
                   {tr(
                     lang,
-                    'पूर्ण दूधाच्या दह्यातून लाकडी रवीने सावकाश घुसळून तयार केलेले शुद्ध तूप व ताजे पांढरे लोणी.',
-                    'दही से लकड़ी की मथनी द्वारा धीरे-धीरे मथकर बनाया गया शुद्ध बिलोना घी और सफेद मक्खन।',
+                    'पूर्ण दूधाच्या दह्यातून लाकडी रवीने सावकाश घुसळून तयार केलेले शुद्ध देशी तूप व ताजे पांढरे लोणी.',
+                    'दही से लकड़ी की मथनी द्वारा धीरे-धीरे मथकर बनाया गया शुद्ध देसी घी और सफेद मक्खन।',
                     'Ghee and white butter hand-churned slowly from cultured whole-milk curd.'
                   )}
                 </p>
               </div>
-              <div className="p-4 bg-[#FBF8F0] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-xl">
-                <MapPin className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C] mb-2" />
-                <h3 className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">
+              <div>
+                <MapPin className="w-4 h-4 text-[#C99A2E] dark:text-[#E8C56C] mb-2.5" />
+                <h3 className="font-display text-base font-semibold text-[#112F22] dark:text-[#F0EDE4]">
                   {tr(lang, 'फक्त महाराष्ट्रात सेवा', 'केवल महाराष्ट्र में सेवा', 'Maharashtra Only')}
                 </h3>
-                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1">
+                <p className="text-xs text-[#4A544E] dark:text-[#B2BDB7] mt-1.5 leading-relaxed">
                   {tr(
                     lang,
                     'केवळ पडताळलेल्या महाराष्ट्रातील पिनकोडवर दररोज सकाळी थंड व ताज्या दुधाचा पुरवठा.',
@@ -1420,62 +1477,88 @@ export const StorefrontView: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6 rounded-2xl overflow-hidden bg-[#EFECE2] dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E]">
-            <img
-              src={ASSETS.ourGoshala}
-              alt={tr(lang, 'गोवर्धन गोशाळेचे आवार आणि हिरवा चारा खाणाऱ्या गीर गाई', 'गोवर्धन गोशाला का आंगन और हरा चारा खाती गिर गायें', 'Govardhan Goshala village courtyard with Gir cows eating fresh green fodder')}
-              referrerPolicy="no-referrer"
-              className="w-full h-72 sm:h-96 lg:h-full object-cover"
-            />
+          <div className="lg:col-span-6">
+            <div className="brass-corner mx-1 sm:mx-2">
+              <div className="rounded-sm overflow-hidden bg-[#EFE9DC] dark:bg-[#121E18] border border-[#D9CFAF] dark:border-[#263C31]">
+                <img
+                  src={ASSETS.ourGoshala}
+                  alt={tr(lang, 'माऊली गोवर्धन गोशाळेचे आवार आणि हिरवा चारा खाणाऱ्या गीर गाई', 'माऊली गोवर्धन गोशाला का आंगन और हरा चारा खाती गिर गायें', 'Mauli Govardhan Goshala village courtyard with Gir cows eating fresh green fodder')}
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  className="w-full aspect-[4/3] object-cover"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Section 6: Customer Testimonials & Contact */}
-      <section className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-6">
-        <h2 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">
-          {tr(lang, 'ग्राहकांचे अनुभव', 'ग्राहकों के अनुभव', 'Trusted by Families Across Maharashtra')}
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
-          {[
-            {
-              quote: tr(
-                lang,
-                'कोथरूडमधील आमच्या दारात दररोज सकाळी ताजी काचेची बाटली वेळेवर येते आणि बाटली परत केल्यावर अनामत रक्कम लगेच लेजरमध्ये जमा होते.',
-                'कोथरूड में हमारे घर हर सुबह ताज़ा कांच की बोतल समय पर आती है और वापसी पर जमा राशि तुरंत लेजर में क्रेडिट हो जाती है।',
-                'Glass bottle milk reaches our Kothrud doorstep fresh every morning, and our deposit credit showed up promptly in the Bottle Ledger.'
-              ),
-              name: tr(lang, 'अंजली देशमुख', 'अंजलि देशमुख', 'Anjali Deshmukh'),
-              meta: tr(lang, 'पुणे (411038) · दररोज गीर दूध ग्राहक', 'पुणे (411038) · दैनिक गिर दूध ग्राहक', 'Pune (411038) · Daily Gir Milk Subscriber')
-            },
-            {
-              quote: tr(
-                lang,
-                'बिलोना तुपाला अगदी गावाकडचा अस्सल सुगंध आहे. एकदा खरेदी आणि सबस्क्रिप्शनचे दर स्पष्ट असल्याने महिन्याचे बजेट सोपे जाते.',
-                'बिलोना घी में बिल्कुल गांव जैसी शुद्ध खुशबू है। एकमुश्त और सब्सक्रिप्शन दरें स्पष्ट होने से मासिक बजट आसान रहता है।',
-                'The Bilona cow ghee has the exact aroma we remember from our village. Having clear Subscription vs One Time pricing makes monthly budgeting easy.'
-              ),
-              name: tr(lang, 'राजेश कुलकर्णी', 'राजेश कुलकर्णी', 'Rajesh Kulkarni'),
-              meta: tr(lang, 'वांद्रे, मुंबई (400050) · नियमित ग्राहक', 'बांद्रा, मुंबई (400050) · नियमित ग्राहक', 'Bandra, Mumbai (400050) · Regular Customer')
-            },
-            {
-              quote: tr(
-                lang,
-                'प्रत्यक्ष रोख घेतल्याशिवाय COD पेमेंट पूर्ण होत नाही आणि प्रत्येक पावतीवर बाटलीची अनामत रक्कम वेगळी दिसते, हे आम्हाला खूप आवडले.',
-                'नकद प्राप्त हुए बिना COD भुगतान पूर्ण नहीं माना जाता और हर रसीद में बोतल जमा राशि अलग दिखती है — यह बहुत पारदर्शी है।',
-                'We appreciate that COD stays marked due until cash is actually collected and every order invoice separates refundable bottle deposit cleanly.'
-              ),
-              name: tr(lang, 'स्नेहल जोशी', 'स्नेहल जोशी', 'Snehal Joshi'),
-              meta: tr(lang, 'नाशिक (422001) · एक दिवसाआड ग्राहक', 'नाशिक (422001) · एक दिन छोड़कर ग्राहक', 'Nashik (422001) · Alternate-Day Subscriber')
-            }
-          ].map((item) => (
-            <div key={item.name} className="bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] rounded-2xl p-6 flex flex-col justify-between">
-              <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] leading-relaxed mb-4">“{item.quote}”</p>
+      {/* Section 6: Editorial Pull-Quote Testimonials */}
+      <section className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-8">
+        <div className="text-center max-w-2xl mx-auto space-y-2">
+          <div className="brass-rule max-w-[140px] mx-auto mb-3" aria-hidden="true" />
+          <p className="text-[11px] font-mono tracking-wider uppercase text-[#9E7828] dark:text-[#E8C56C]">
+            {tr(lang, '०५ · परिवार विश्वास', '05 · परिवार विश्वास', '05 · Family Voices')}
+          </p>
+          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#112F22] dark:text-[#F0EDE4]">
+            {tr(lang, 'ग्राहकांचे अनुभव', 'ग्राहकों के अनुभव', 'Trusted by Families Across Maharashtra')}
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
+          {(Array.isArray(settings.testimonials) && settings.testimonials.filter((x) => x.name || x.quote).length > 0
+            ? settings.testimonials.filter((x) => x.name || x.quote)
+            : [
+                {
+                  id: 'default-1',
+                  quote: tr(
+                    lang,
+                    'कोथरूडमधील आमच्या दारात दररोज सकाळी ताजी काचेची बाटली वेळेवर येते आणि बाटली परत केल्यावर अनामत रक्कम लगेच लेजरमध्ये जमा होते.',
+                    'कोथरूड में हमारे घर हर सुबह ताज़ा कांच की बोतल समय पर आती है और वापसी पर जमा राशि तुरंत लेजर में क्रेडिट हो जाती है।',
+                    'Glass bottle milk reaches our Kothrud doorstep fresh every morning, and our deposit credit showed up promptly in the Bottle Ledger.'
+                  ),
+                  name: tr(lang, 'अंजली देशमुख', 'अंजलि देशमुख', 'Anjali Deshmukh'),
+                  meta: tr(lang, 'पुणे (411038) · दररोज गीर दूध ग्राहक', 'पुणे (411038) · दैनिक गिर दूध ग्राहक', 'Pune (411038) · Daily Gir Milk Subscriber')
+                },
+                {
+                  id: 'default-2',
+                  quote: tr(
+                    lang,
+                    'शुद्ध देशी तुपाला अगदी गावाकडचा अस्सल सुगंध आहे. एकदा खरेदी आणि सबस्क्रिप्शनचे दर स्पष्ट असल्याने महिन्याचे बजेट सोपे जाते.',
+                    'शुद्ध देसी घी में बिल्कुल गांव जैसी शुद्ध खुशबू है। एकमुश्त और सब्सक्रिप्शन दरें स्पष्ट होने से मासिक बजट आसान रहता है।',
+                    'The Shuddh Deshi cow ghee has the exact aroma we remember from our village. Having clear Subscription vs One Time pricing makes monthly budgeting easy.'
+                  ),
+                  name: tr(lang, 'राजेश कुलकर्णी', 'राजेश कुलकर्णी', 'Rajesh Kulkarni'),
+                  meta: tr(lang, 'वांद्रे, मुंबई (400050) · नियमित ग्राहक', 'बांद्रा, मुंबई (400050) · नियमित ग्राहक', 'Bandra, Mumbai (400050) · Regular Customer')
+                },
+                {
+                  id: 'default-3',
+                  quote: tr(
+                    lang,
+                    'प्रत्यक्ष रोख घेतल्याशिवाय COD पेमेंट पूर्ण होत नाही आणि प्रत्येक पावतीवर बाटलीची अनामत रक्कम वेगळी दिसते, हे आम्हाला खूप आवडले.',
+                    'नकद प्राप्त हुए बिना COD भुगतान पूर्ण नहीं माना जाता और हर रसीद में बोतल जमा राशि अलग दिखती है — यह बहुत पारदर्शी है।',
+                    'We appreciate that COD stays marked due until cash is actually collected and every order invoice separates refundable bottle deposit cleanly.'
+                  ),
+                  name: tr(lang, 'स्नेहल जोशी', 'स्नेहल जोशी', 'Snehal Joshi'),
+                  meta: tr(lang, 'नाशिक (422001) · एक दिवसाआड ग्राहक', 'नाशिक (422001) · एक दिन छोड़कर ग्राहक', 'Nashik (422001) · Alternate-Day Subscriber')
+                }
+              ]
+          ).map((item, idx) => (
+            <figure
+              key={item.id || `${item.name}-${idx}`}
+              className="bg-[#FFFDF8] dark:bg-[#121E18] border border-[#E2D9C2] dark:border-[#24382E] border-t-2 border-t-[#C99A2E]/75 rounded-sm p-6 sm:p-7 flex flex-col justify-between"
+            >
               <div>
-                <p className="text-sm font-semibold text-[#161B18] dark:text-[#F0EDE4]">{item.name}</p>
-                <p className="text-xs text-[#6A746E] dark:text-[#8A9991]">{item.meta}</p>
+                <span aria-hidden="true" className="font-display text-4xl leading-none text-[#C99A2E]/70 block mb-2">“</span>
+                <blockquote className="text-sm text-[#3F4A44] dark:text-[#BCC8C1] leading-relaxed mb-6">
+                  {item.quote}
+                </blockquote>
               </div>
-            </div>
+              <figcaption className="pt-4 border-t border-[#EAE2CE] dark:border-[#1E2F26]">
+                <p className="font-display text-base font-semibold text-[#112F22] dark:text-[#F0EDE4]">{item.name}</p>
+                {item.meta && <p className="text-xs text-[#6A746E] dark:text-[#8A9991] mt-0.5">{item.meta}</p>}
+              </figcaption>
+            </figure>
           ))}
         </div>
       </section>

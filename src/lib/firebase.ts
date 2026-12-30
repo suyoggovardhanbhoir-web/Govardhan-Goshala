@@ -42,25 +42,14 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const safeInfo = {
     operationType,
     path,
+    error: rawMessage.slice(0, 240),
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore operation failed:', safeInfo.operationType, safeInfo.path, safeInfo.error);
+  throw new Error(rawMessage || 'Database operation failed. Please try again.');
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {

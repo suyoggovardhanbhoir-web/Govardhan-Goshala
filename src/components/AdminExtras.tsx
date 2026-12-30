@@ -71,9 +71,9 @@ export const AdminCatalogPanel: React.FC<{
       nameEn: finalEn,
       nameMr: finalMr,
       nameHi: finalMr,
-      descriptionEn: `Pure Govardhan Goshala ${finalEn}`,
-      descriptionMr: `शुद्ध गोवर्धन गोशाळा ${finalMr}`,
-      descriptionHi: `शुद्ध गोवर्धन गोशाला ${finalMr}`,
+      descriptionEn: `Pure Mauli Govardhan Goshala ${finalEn}`,
+      descriptionMr: `शुद्ध माऊली गोवर्धन गोशाळा ${finalMr}`,
+      descriptionHi: `शुद्ध माऊली गोवर्धन गोशाला ${finalMr}`,
       category,
       variantLabel,
       unit: category === 'MILK' || category === 'BUTTERMILK' ? 'ml' : 'gram',
@@ -761,11 +761,16 @@ export const AdminCustomersPanel: React.FC<{
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      e.target.value = '';
+      onFlash(tr(lang, 'फाइल खूप मोठी आहे (कमाल 2 MB).', 'फ़ाइल बहुत बड़ी है (अधिकतम 2 MB)।', 'CSV file is too large (max 2 MB).'));
+      return;
+    }
     setUploadFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       const content = String(reader.result || '');
-      const parsed = parseCustomersCsvText(content, products);
+      const parsed = parseCustomersCsvText(content, products).slice(0, 500);
       setUploadPreview(parsed);
       if (parsed.length === 0) {
         onFlash(tr(lang, 'फाइलमध्ये वैध ग्राहक नोंदी सापडल्या नाहीत.', 'फ़ाइल में कोई वैध ग्राहक नहीं मिला।', 'No valid customer rows found in file.'));
@@ -801,7 +806,7 @@ export const AdminCustomersPanel: React.FC<{
       ['नाव', 'मोबाईल', 'प्रकार', 'गाव', 'पत्ता', 'पिनकोड', 'उत्पादन', 'प्रमाण', 'पॅकिंग', 'पेमेंट', 'टीप'],
       [
         ['अमित पाटील', '9820112233', 'REGULAR', 'डोंबिवली पूर्व', 'फ्लॅट 204, साई कृपा सोसायटी', '421201', 'गीर गाय शुद्ध दूध', 1, 'GLASS_BOTTLE', 'COD', 'सकाळी 6:30'],
-        ['सुप्रिया जोशी', '9820445566', 'RANDOM', 'पलावा सिटी', 'कासा रियो, बिल्डिंग B', '421204', 'बिलोना देशी गाय तूप', 1, 'MILK_POUCH', 'ONLINE_UPI', 'फक्त सणासाठी']
+        ['सुप्रिया जोशी', '9820445566', 'RANDOM', 'पलावा सिटी', 'कासा रियो, बिल्डिंग B', '421204', 'शुद्ध देशी गाय तूप', 1, 'MILK_POUCH', 'ONLINE_UPI', 'फक्त सणासाठी']
       ]
     );
   };

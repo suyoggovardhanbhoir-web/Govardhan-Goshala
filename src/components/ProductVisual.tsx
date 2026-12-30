@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { ASSETS } from '../lib/defaults';
 import { Product } from '../lib/types';
+import { sanitizeSafeImageUrl } from '../lib/urlSafety';
 
 interface Props {
   product: Product;
@@ -7,28 +9,71 @@ interface Props {
   className?: string;
 }
 
+function resolveDefaultProductImage(product: Product): string {
+  const id = (product.id || '').toLowerCase();
+  const name = (product.nameEn || '').toLowerCase();
+  if (id.includes('paneer') || product.category === 'PANEER' || name.includes('paneer')) {
+    return ASSETS.freshPaneer;
+  }
+  if (id.includes('taak') || id.includes('buttermilk') || product.category === 'BUTTERMILK' || name.includes('taak') || name.includes('buttermilk')) {
+    return ASSETS.masalaTaak;
+  }
+  if (id.includes('butter') || id.includes('loni') || product.category === 'BUTTER' || name.includes('butter') || name.includes('loni')) {
+    return ASSETS.whiteButter;
+  }
+  if (id.includes('ghee') || product.category === 'GHEE') {
+    return ASSETS.cowGhee;
+  }
+  if (id.includes('curd') || id.includes('dahi') || product.category === 'CURD') {
+    return ASSETS.freshCurd;
+  }
+  if (id.includes('a2') || name.includes('a2')) {
+    return ASSETS.a2Milk;
+  }
+  if (product.category === 'MILK') {
+    return ASSETS.girMilk;
+  }
+  return '';
+}
+
 export const ProductVisual: React.FC<Props> = ({ product, alt, className = '' }) => {
+  const safeCustomUrl = sanitizeSafeImageUrl(product.imageUrl);
+  const fallbackAsset = resolveDefaultProductImage(product);
+  const primarySrc = safeCustomUrl || fallbackAsset;
+  const [imgSrc, setImgSrc] = useState(primarySrc);
   const [imgError, setImgError] = useState(false);
 
-  if (product.imageUrl && !imgError) {
+  useEffect(() => {
+    setImgSrc(primarySrc);
+    setImgError(false);
+  }, [primarySrc]);
+
+  if (imgSrc && !imgError) {
     return (
       <img
-        src={product.imageUrl}
+        src={imgSrc}
         alt={alt}
         referrerPolicy="no-referrer"
-        onError={() => setImgError(true)}
-        className={`w-full h-full object-cover ${className}`}
+        loading="lazy"
+        onError={() => {
+          if (fallbackAsset && imgSrc !== fallbackAsset) {
+            setImgSrc(fallbackAsset);
+          } else {
+            setImgError(true);
+          }
+        }}
+        className={`w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] ${className}`}
       />
     );
   }
 
-  // Editorial minimalist SVG compositions for products beyond the 6-image generation cap
+  // Editorial minimalist SVG fallback for custom categories without photography
   const palette: Record<string, { bg: string; stroke: string; accent: string; label: string }> = {
     BUTTERMILK: { bg: '#EFECE6', stroke: '#1D352B', accent: '#9E7828', label: 'Taak · 500 ml' },
     PANEER: { bg: '#F2F0EB', stroke: '#1D352B', accent: '#6B7C6E', label: 'A2 Paneer · 250 g' },
     BUTTER: { bg: '#F4EFE4', stroke: '#6E5520', accent: '#9E7828', label: 'Desi Loni · 250 g' },
     MILK: { bg: '#EFECE6', stroke: '#1D352B', accent: '#9E7828', label: 'Gir Milk' },
-    GHEE: { bg: '#F3ECE0', stroke: '#6E5520', accent: '#B8892E', label: 'Bilona Ghee' },
+    GHEE: { bg: '#F3ECE0', stroke: '#6E5520', accent: '#B8892E', label: 'Shuddh Deshi Ghee' },
     CURD: { bg: '#EFECE6', stroke: '#1D352B', accent: '#8A7356', label: 'Matka Dahi' }
   };
   const theme = palette[product.category] || palette.MILK;

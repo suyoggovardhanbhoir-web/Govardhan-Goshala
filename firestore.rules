@@ -102,6 +102,13 @@ service cloud.firestore {
         && (!('customerId' in d) || validStr(d.customerId, 128))
         && (!('customerType' in d) || d.customerType in ['REGULAR', 'RANDOM'])
         && (!('billingMode' in d) || d.billingMode in ['ADD_TO_BILL', 'IMMEDIATE'])
+        && (!('customerName' in d) || validStr(d.customerName, 120))
+        && (!('customerPhone' in d) || validStr(d.customerPhone, 24))
+        && (!('address' in d) || validStr(d.address, 400))
+        && (!('pincode' in d) || validStr(d.pincode, 10))
+        && (!('deliveryInstructions' in d) || validStr(d.deliveryInstructions, 300))
+        && (!('itemSummary' in d) || validStr(d.itemSummary, 400))
+        && (!('packagingSummary' in d) || validStr(d.packagingSummary, 200))
         && d.purchaseType in ['ONE_TIME', 'SUBSCRIPTION']
         && d.paymentMethod in ['ONLINE_UPI', 'RAZORPAY', 'COD']
         && d.paymentStatus in ['PENDING', 'AUTHORIZED', 'PAID', 'FAILED', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED', 'COD_DUE', 'COD_COLLECTED', 'CANCELLED']
@@ -121,7 +128,9 @@ service cloud.firestore {
         && isValidId(d.orderId)
         && isValidId(d.userId)
         && isValidId(d.productId)
+        && (!('productName' in d) || validStr(d.productName, 120))
         && validNonNegNum(d.quantity)
+        && d.quantity >= 1 && d.quantity <= 100
         && d.purchaseType in ['ONE_TIME', 'SUBSCRIPTION']
         && validNonNegNum(d.unitPrice)
         && validNonNegNum(d.bottleDeposit);
@@ -405,7 +414,11 @@ service cloud.firestore {
       allow get: if isValidId(deliveryId) && (isAdmin() || isDeliveryPartner() || (isSignedIn() && existing().userId == request.auth.uid));
       allow list: if isAdmin() || isDeliveryPartner() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(deliveryId) && (isAdmin() || (isVerified() && incoming().userId == request.auth.uid));
-      allow update: if isValidId(deliveryId) && (isAdmin() || isDeliveryPartner() || (isVerifiedOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['status'])));
+      allow update: if isValidId(deliveryId) && (
+        isAdmin() ||
+        (isDeliveryPartner() && incoming().diff(existing()).affectedKeys().hasOnly(['status']) && incoming().status in ['SCHEDULED', 'DELIVERED', 'FAILED']) ||
+        (isVerifiedOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['status']) && incoming().status in ['SCHEDULED', 'SKIPPED', 'PAUSED'])
+      );
       allow delete: if isValidId(deliveryId) && isAdmin();
     }
 

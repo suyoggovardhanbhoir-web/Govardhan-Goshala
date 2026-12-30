@@ -61,7 +61,7 @@ export function buildOrderBillMessage(
     { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }
   );
 
-  const brand = lang === 'en' ? 'Govardhan Goshala' : lang === 'hi' ? 'गोवर्धन गोशाला' : 'गोवर्धन गोशाळा';
+  const brand = lang === 'en' ? 'Mauli Govardhan Goshala' : lang === 'hi' ? 'माऊली गोवर्धन गोशाला' : 'माऊली गोवर्धन गोशाळा';
   const tagline = lang === 'mr'
     ? (settings.taglineMr || 'शुद्धतेची परंपरा, विश्वासाची चव!')
     : lang === 'hi'
@@ -128,7 +128,7 @@ export function buildOrderBillMessage(
       `*कुल देय राशि: ${formatINR(order.finalPayable)}*`,
       `भुगतान: ${isSubscriberBill ? 'मासिक बिलिंग में जोड़ा गया' : `${formatPaymentMethod(order.paymentMethod, lang)} (${formatStatus(order.paymentStatus, lang)})`}`,
       `------------------------`,
-      `गोवर्धन गोशाला से खरीदारी करने के लिए धन्यवाद!`,
+      `माऊली गोवर्धन गोशाला से खरीदारी करने के लिए धन्यवाद!`,
       settings.contactPhone ? `संपर्क: ${settings.contactPhone}` : ''
     ].filter(Boolean).join('\n');
   }
@@ -156,7 +156,7 @@ export function buildOrderBillMessage(
     `*एकूण देय रक्कम: ${formatINR(order.finalPayable)}*`,
     `पेमेंट: ${isSubscriberBill ? 'मासिक बिलिंगमध्ये जमा' : `${formatPaymentMethod(order.paymentMethod, lang)} (${formatStatus(order.paymentStatus, lang)})`}`,
     `------------------------`,
-    `गोवर्धन गोशाळेतून शुद्ध गीर गायीचे उत्पादन खरेदी केल्याबद्दल धन्यवाद!`,
+    `माऊली गोवर्धन गोशाळेतून शुद्ध गीर गायीचे उत्पादन खरेदी केल्याबद्दल धन्यवाद!`,
     settings.contactPhone ? `संपर्क: ${settings.contactPhone}` : ''
   ].filter(Boolean).join('\n');
 }
@@ -166,7 +166,7 @@ export function buildInvoiceWhatsAppMessage(
   settings: BusinessSettings,
   lang: LangCode
 ): string {
-  const brand = lang === 'en' ? 'Govardhan Goshala' : lang === 'hi' ? 'गोवर्धन गोशाला' : 'गोवर्धन गोशाळा';
+  const brand = lang === 'en' ? 'Mauli Govardhan Goshala' : lang === 'hi' ? 'माऊली गोवर्धन गोशाला' : 'माऊली गोवर्धन गोशाळा';
   const dateStr = new Date(invoice.issuedAt).toLocaleDateString(
     lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN',
     { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }
@@ -199,7 +199,7 @@ export function buildCustomerStatementMessage(
   settings: BusinessSettings,
   lang: LangCode
 ): string {
-  const brand = lang === 'en' ? 'Govardhan Goshala' : lang === 'hi' ? 'गोवर्धन गोशाला' : 'गोवर्धन गोशाळा';
+  const brand = lang === 'en' ? 'Mauli Govardhan Goshala' : lang === 'hi' ? 'माऊली गोवर्धन गोशाला' : 'माऊली गोवर्धन गोशाळा';
   const lines = pendingOrders.slice(0, 12).map((o) => {
     const dt = new Date(o.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' });
     return `• ${dt} (${o.orderNumber}): ${o.itemSummary} — *${formatINR(o.finalPayable)}*`;
@@ -222,7 +222,7 @@ export function buildCustomerStatementMessage(
   return [
     `*${brand} — मासिक बिल तपशील*`,
     `नमस्कार *${customer.name}* जी,`,
-    `आपले गोवर्धन गोशाळेकडील प्रलंबित बिल खालीलप्रमाणे आहे:`,
+    `आपले माऊली गोवर्धन गोशाळेकडील प्रलंबित बिल खालीलप्रमाणे आहे:`,
     `------------------------`,
     lines.length > 0 ? lines.join('\n') : 'सध्या कोणतीही बाकी ऑर्डर नाही.',
     `------------------------`,
@@ -249,7 +249,7 @@ export function buildPromoTemplates(params: {
   const { lang, products, coupons, settings, selectedProductId } = params;
   const prod = products.find((p) => p.id === selectedProductId) || products[0];
   const coupon = coupons.find((c) => c.active);
-  const brand = lang === 'en' ? 'Govardhan Goshala' : lang === 'hi' ? 'गोवर्धन गोशाला' : 'गोवर्धन गोशाळा';
+  const brand = lang === 'en' ? 'Mauli Govardhan Goshala' : lang === 'hi' ? 'माऊली गोवर्धन गोशाला' : 'माऊली गोवर्धन गोशाळा';
   const prodName = prod ? getLocalizedName(prod, lang) : 'देशी गीर गाय दूध';
   const oneTime = prod ? formatINR(prod.oneTimePrice) : '₹100';
   const subPrice = prod ? formatINR(prod.subscriptionPrice) : '₹90';
@@ -272,7 +272,7 @@ export function buildPromoTemplates(params: {
       {
         id: 'offer',
         label: 'Special Offer',
-        message: `Namaste {{name}} ji! 🎉\n\nSpecial offer from *${brand}*:\nUse promo code *${couponText}* on your next order!\nEnjoy pure Gir Cow Milk, Bilona Ghee, Matka Curd & Paneer delivered to your doorstep.${phone ? `\nOrder / Call: ${phone}` : ''}`
+        message: `Namaste {{name}} ji! 🎉\n\nSpecial offer from *${brand}*:\nUse promo code *${couponText}* on your next order!\nEnjoy pure Gir Cow Milk, Shuddh Deshi Ghee, Matka Curd & Paneer delivered to your doorstep.${phone ? `\nOrder / Call: ${phone}` : ''}`
       },
       {
         id: 'reminder',
@@ -291,12 +291,12 @@ export function buildPromoTemplates(params: {
     {
       id: 'about',
       label: lang === 'hi' ? 'गोशाला परिचय' : 'कंपनी / गोशाळा परिचय',
-      message: `नमस्कार {{name}} जी! 🙏\n\n*${brand}* — _शुद्धतेची परंपरा, विश्वासाची चव!_\n✅ नैसर्गिक चारा खाणाऱ्या देशी गीर गाईंचे शुद्ध दूध\n✅ कोणतेही रसायन किंवा भेसळ नाही\n✅ स्वच्छ काचेच्या बाटलीत ताजी सकाळची डिलिव्हरी\n✅ बिलोना तूप, मटका दही, ताक, पनीर व लोणी उपलब्ध\n\nरोजचे दूध सुरू करण्यासाठी आजच संपर्क साधा!${phone ? `\nसंपर्क: ${phone}` : ''}`
+      message: `नमस्कार {{name}} जी! 🙏\n\n*${brand}* — _शुद्धतेची परंपरा, विश्वासाची चव!_\n✅ नैसर्गिक चारा खाणाऱ्या देशी गीर गाईंचे शुद्ध दूध\n✅ कोणतेही रसायन किंवा भेसळ नाही\n✅ स्वच्छ काचेच्या बाटलीत ताजी सकाळची डिलिव्हरी\n✅ शुद्ध देशी तूप, मटका दही, ताक, पनीर व लोणी उपलब्ध\n\nरोजचे दूध सुरू करण्यासाठी आजच संपर्क साधा!${phone ? `\nसंपर्क: ${phone}` : ''}`
     },
     {
       id: 'offer',
       label: lang === 'hi' ? 'खास ऑफर' : 'खास सवलत ऑफर',
-      message: `नमस्कार {{name}} जी! 🎉\n\n*${brand}* ची खास ऑफर!\nतुमच्या पुढील ऑर्डरवर *${couponText}* हा कूपन कोड वापरा आणि खास सवलत मिळवा.\nताजे गीर गाय दूध, बिलोना तूप, दही आणि पनीर घरपोच मागवा.${phone ? `\nऑर्डरसाठी संपर्क: ${phone}` : ''}`
+      message: `नमस्कार {{name}} जी! 🎉\n\n*${brand}* ची खास ऑफर!\nतुमच्या पुढील ऑर्डरवर *${couponText}* हा कूपन कोड वापरा आणि खास सवलत मिळवा.\nताजे गीर गाय दूध, शुद्ध देशी तूप, दही आणि पनीर घरपोच मागवा.${phone ? `\nऑर्डरसाठी संपर्क: ${phone}` : ''}`
     },
     {
       id: 'reminder',

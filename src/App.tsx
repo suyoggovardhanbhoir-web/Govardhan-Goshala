@@ -101,7 +101,7 @@ import {
   WalletTransaction,
   WhatsAppLeadRecord
 } from './lib/types';
-import { formatINR, tr, TRANSLATIONS } from './lib/i18n';
+import { formatINR, getLocalizedName, tr, TRANSLATIONS } from './lib/i18n';
 import { buildOrderBillMessage, buildWhatsAppShareUrl, buildWhatsAppUrl } from './lib/whatsapp';
 import {
   getBrowserNotificationPermission,
@@ -194,6 +194,8 @@ function MainApp() {
   const [cartOpen, setCartOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [bagToast, setBagToast] = useState<{ label: string; qty: number } | null>(null);
+  const bagToastTimerRef = useRef<number | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
 
   // Auth
@@ -526,21 +528,41 @@ function MainApp() {
     }
   };
 
-  const handleAddToCart = (product: Product, purchaseType: PurchaseType, packagingType: PackagingCode) => {
+  useEffect(() => {
+    return () => {
+      if (bagToastTimerRef.current) {
+        window.clearTimeout(bagToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleAddToCart = (product: Product, purchaseType: PurchaseType, packagingType: PackagingCode, qty = 1) => {
+    if (!product?.id) return;
+    const addQty = Math.max(1, Math.min(100, Math.floor(Number(qty) || 1)));
     const key = `${product.id}__${purchaseType}__${packagingType}`;
     setCart((prev) => {
       const existing = prev.find((i) => i.key === key);
       if (existing) {
-        return prev.map((i) => (i.key === key ? { ...i, quantity: i.quantity + 1 } : i));
+        return prev.map((i) =>
+          i.key === key ? { ...i, quantity: Math.min(100, i.quantity + addQty) } : i
+        );
       }
-      return [...prev, { key, product, purchaseType, packagingType, quantity: 1 }];
+      return [...prev, { key, product, purchaseType, packagingType, quantity: addQty }];
     });
+    setBagToast({ label: getLocalizedName(product, lang), qty: addQty });
+    if (bagToastTimerRef.current) {
+      window.clearTimeout(bagToastTimerRef.current);
+    }
+    bagToastTimerRef.current = window.setTimeout(() => {
+      setBagToast(null);
+      bagToastTimerRef.current = null;
+    }, 3500);
   };
 
   const handleUpdateQty = (key: string, delta: number) => {
     setCart((prev) =>
       prev
-        .map((i) => (i.key === key ? { ...i, quantity: i.quantity + delta } : i))
+        .map((i) => (i.key === key ? { ...i, quantity: Math.min(100, i.quantity + delta) } : i))
         .filter((i) => i.quantity > 0)
     );
   };
@@ -585,7 +607,7 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FBF8F0] dark:bg-[#0D1511] text-[#161B18] dark:text-[#F0EDE4] transition-colors pb-[68px] md:pb-0">
+    <div className="min-h-screen flex flex-col heritage-surface text-[#161B18] dark:text-[#F0EDE4] transition-colors pb-[68px] md:pb-0">
       <OfflineIndicator lang={lang} />
 
       {/* Desktop Utility Bar for Language, Theme, Install & Admin Auth */}
@@ -687,13 +709,13 @@ function MainApp() {
       )}
 
       {/* Desktop Primary Header (hidden on mobile in favor of compact app bar) */}
-      <header className="hidden md:block sticky top-0 z-30 bg-[#FFFFFF]/95 dark:bg-[#111C16]/95 backdrop-blur border-b border-[#E0D6BC] dark:border-[#24382E] no-print">
+      <header className="hidden md:block sticky top-0 z-30 bg-[#FFFDF8]/95 dark:bg-[#0F1A14]/95 backdrop-blur-md border-b border-[#D9CFAF] dark:border-[#24382E] no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           <button
             onClick={() => setView('shop')}
-            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#163828] dark:text-[#8FD8B0] whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2.5"
+            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#112F22] dark:text-[#8FD8B0] whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2.5"
           >
-            <img src="/pwa-192x192.png" alt="Govardhan Goshala" className="w-8 h-8 rounded-full border border-[#C99A2E]/60 object-cover" />
+            <img src="/pwa-192x192.png" alt="Mauli Govardhan Goshala" className="w-8 h-8 rounded-full border border-[#C99A2E]/80 object-cover" />
             <span>{t.brand}</span>
           </button>
 
@@ -703,7 +725,7 @@ function MainApp() {
                 key={item.id}
                 onClick={() => setView(item.id)}
                 className={`relative py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                  view === item.id ? 'text-[#163828] dark:text-[#F0EDE4] border-b-2 border-[#C99A2E]' : 'hover:text-[#161B18] dark:hover:text-[#F0EDE4]'
+                  view === item.id ? 'text-[#112F22] dark:text-[#F0EDE4] border-b-2 border-[#C99A2E] font-semibold' : 'hover:text-[#112F22] dark:hover:text-[#F0EDE4]'
                 }`}
               >
                 <span>{item.label}</span>
@@ -719,9 +741,9 @@ function MainApp() {
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setCartOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-[#163828] dark:bg-[#23543D] text-white text-xs font-medium rounded-lg hover:bg-[#1F4B36] dark:hover:bg-[#2B664A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-[#112F22] dark:bg-[#23543D] text-[#FAF6EC] text-xs font-medium rounded-sm border border-[#C99A2E]/40 hover:bg-[#194230] dark:hover:bg-[#2B664A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
+              <ShoppingBag className="w-3.5 h-3.5 text-[#E8C56C]" />
               <span>{t.cart}</span>
               <span className="font-mono tabular-nums">({cartCount})</span>
             </button>
@@ -730,7 +752,7 @@ function MainApp() {
       </header>
 
       {/* Mobile App-Like Compact Sticky Top Bar (56px height) */}
-      <header className="md:hidden sticky top-0 z-30 bg-[#FFFFFF]/95 dark:bg-[#111C16]/95 backdrop-blur-md border-b border-[#E0D6BC] dark:border-[#24382E] pt-safe no-print">
+      <header className="md:hidden sticky top-0 z-30 bg-[#FFFDF8]/95 dark:bg-[#0F1A14]/95 backdrop-blur-md border-b border-[#D9CFAF] dark:border-[#24382E] pt-safe no-print">
         <div className="h-14 px-3.5 flex items-center justify-between gap-2">
           <button
             type="button"
@@ -739,7 +761,7 @@ function MainApp() {
           >
             <img
               src="/pwa-192x192.png"
-              alt="Govardhan Goshala"
+              alt="Mauli Govardhan Goshala"
               className="w-8 h-8 rounded-xl border border-[#C99A2E]/70 object-cover shrink-0"
             />
             <span className="font-display text-base font-semibold tracking-tight text-[#163828] dark:text-[#8FD8B0] truncate">
@@ -1096,25 +1118,34 @@ function MainApp() {
       </div>
 
       {/* Heritage Footer with Contact */}
-      <footer className="bg-[#163828] dark:bg-[#08100C] border-t border-transparent dark:border-[#1E2F26] text-white/90 py-10 mt-12 no-print">
+      <footer className="bg-[#0E271C] dark:bg-[#070E0B] border-t border-[#C99A2E]/40 text-white/90 py-12 mt-14 no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-8 text-xs">
-          <div>
-            <p className="font-display text-lg font-semibold text-[#FBF8F0]">{t.brand}</p>
-            <p className="text-[#E8C56C] mt-1">{tr(lang, 'शुद्धतेची परंपरा, विश्वासाची चव!', 'शुद्धता की परंपरा, विश्वास का स्वाद!', 'Pure Gir Cow Dairy Products')}</p>
-            <p className="text-white/70 mt-2">{settings.contactAddress}</p>
+          <div className="flex items-start gap-3.5">
+            <img
+              src="/pwa-192x192.png"
+              alt="Mauli Govardhan Goshala"
+              className="w-10 h-10 rounded-full border border-[#C99A2E]/70 object-cover shrink-0 mt-0.5"
+            />
+            <div>
+              <p className="font-display text-lg font-semibold text-[#FAF6EC]">{t.brand}</p>
+              <p className="text-[#E8C56C] mt-0.5">
+                {lang === 'mr' ? (settings.taglineMr || 'शुद्धतेची परंपरा, विश्वासाची चव!') : lang === 'hi' ? (settings.taglineHi || 'शुद्धता की परंपरा, विश्वास का स्वाद!') : (settings.taglineEn || 'Pure Gir Cow Dairy Products')}
+              </p>
+              <p className="text-white/70 mt-2 leading-relaxed">{settings.contactAddress}</p>
+            </div>
           </div>
           <div className="space-y-1.5">
-            <p className="font-semibold text-white">{tr(lang, 'ग्राहक सेवा', 'ग्राहक सेवा', 'Customer Support')}</p>
-            <p className="text-white/80 font-mono">{settings.contactPhone}</p>
-            <p className="text-white/80 font-mono">{settings.contactEmail}</p>
+            <p className="font-semibold text-[#E8C56C] tracking-wide uppercase text-[11px] font-mono">{tr(lang, 'ग्राहक सेवा', 'ग्राहक सेवा', 'Customer Support')}</p>
+            <p className="text-white/85 font-mono">{settings.contactPhone}</p>
+            <p className="text-white/85 font-mono">{settings.contactEmail}</p>
           </div>
           <div className="space-y-1.5 md:text-right">
-            <p className="font-semibold text-white">{tr(lang, 'सेवा क्षेत्र', 'सेवा क्षेत्र', 'Operating Region')}</p>
-            <p className="text-white/80">{tr(lang, 'फक्त महाराष्ट्र, भारत · INR (₹)', 'केवल महाराष्ट्र, भारत · INR (₹)', 'Maharashtra, India Only · INR (₹)')}</p>
-            <p className="text-white/60">{tr(lang, 'Android स्टार्टर प्रोजेक्ट /android-expo मध्ये उपलब्ध', 'Android स्टार्टर प्रोजेक्ट /android-expo में उपलब्ध', 'Android starter companion included in /android-expo')}</p>
+            <p className="font-semibold text-[#E8C56C] tracking-wide uppercase text-[11px] font-mono">{tr(lang, 'सेवा क्षेत्र', 'सेवा क्षेत्र', 'Operating Region')}</p>
+            <p className="text-white/85">{tr(lang, 'फक्त महाराष्ट्र, भारत · INR (₹)', 'केवल महाराष्ट्र, भारत · INR (₹)', 'Maharashtra, India Only · INR (₹)')}</p>
+            <p className="text-white/60">{tr(lang, 'सकाळची शुद्ध गीर गाय दूध डिलिव्हरी', 'सुबह की शुद्ध गिर गाय दूध डिलीवरी', 'Fresh morning Gir cow dairy delivery')}</p>
           </div>
         </div>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 pt-6 border-t border-white/15 flex flex-col sm:flex-row justify-between gap-2 text-[11px] text-white/60">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-9 pt-6 border-t border-[#C99A2E]/25 flex flex-col sm:flex-row justify-between gap-2 text-[11px] text-white/60">
           <span>{t.footerCopy}</span>
           <span>
             {tr(
@@ -1143,6 +1174,39 @@ function MainApp() {
         onRemoveItem={handleRemoveItem}
         onPlaceOrder={handlePlaceOrder}
       />
+
+      {/* Quick Added-to-Bag Feedback Toast (visible when Bag is closed) */}
+      {bagToast && !cartOpen && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 right-3 left-3 md:left-auto md:w-[320px] z-40 no-print"
+        >
+          <div className="bg-[#163828] dark:bg-[#1E4734] text-white border border-[#C99A2E]/60 rounded-xl shadow-xl px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0 text-xs">
+              <p className="font-semibold truncate">{bagToast.label}</p>
+              <p className="text-white/80 text-[11px]">
+                {tr(
+                  lang,
+                  `बॅगमध्ये जोडले (+${bagToast.qty}) · एकूण ${cartCount}`,
+                  `बैग में जोड़ा गया (+${bagToast.qty}) · कुल ${cartCount}`,
+                  `Added to bag (+${bagToast.qty}) · Total ${cartCount}`
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setBagToast(null);
+                setCartOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#C99A2E] text-[#10291D] text-xs font-semibold hover:bg-[#D9AC42] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {tr(lang, 'बॅग उघडा', 'बैग खोलें', 'Open Bag')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Account, Multiple Maharashtra Addresses & Wishlist Modal */}
       <AccountModal

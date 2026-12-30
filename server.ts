@@ -15,6 +15,14 @@ const PORT = Number(process.env.PORT) || 3000;
 // In-memory idempotency cache for processed webhook/payment event IDs
 const processedEvents = new Set<string>();
 
+// Baseline security headers (keep microphone=(self) for Voice Typing; avoid X-Frame-Options for iframe preview)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+  next();
+});
+
 // Raw body capture for Razorpay webhook HMAC verification
 app.use(express.json({
   limit: '1mb',
@@ -27,7 +35,7 @@ app.use(express.json({
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    brand: 'Govardhan Goshala',
+    brand: 'Mauli Govardhan Goshala',
     timezone: 'Asia/Kolkata',
     currency: 'INR',
     region: 'Maharashtra, India'
@@ -255,8 +263,15 @@ app.post('/api/payments/verify', (req, res) => {
     return;
   }
 
-  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-    res.status(400).json({ verified: false, error: 'Missing payment verification fields.' });
+  if (
+    typeof razorpay_order_id !== 'string' ||
+    typeof razorpay_payment_id !== 'string' ||
+    typeof razorpay_signature !== 'string' ||
+    !razorpay_order_id.trim() ||
+    !razorpay_payment_id.trim() ||
+    !razorpay_signature.trim()
+  ) {
+    res.status(400).json({ verified: false, error: 'Missing or invalid payment verification fields.' });
     return;
   }
 
@@ -327,7 +342,7 @@ app.post('/api/export/csv', (req, res) => {
     headers?: string[];
     rows?: unknown[][];
   };
-  if (!Array.isArray(headers) || !Array.isArray(rows) || rows.length > 5000) {
+  if (!Array.isArray(headers) || headers.length > 50 || !Array.isArray(rows) || rows.length > 5000) {
     res.status(400).json({ error: 'Invalid export payload.' });
     return;
   }
@@ -358,7 +373,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Govardhan Goshala server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Mauli Govardhan Goshala server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

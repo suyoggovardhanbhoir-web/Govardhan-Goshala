@@ -2,7 +2,7 @@ import { LangCode } from './types';
 
 export const TRANSLATIONS: Record<LangCode, Record<string, string>> = {
   mr: {
-    brand: 'गोवर्धन गोशाळा',
+    brand: 'माऊली गोवर्धन गोशाळा',
     taglineDefault: 'शुद्धतेची परंपरा, विश्वासाची चव!',
     navShop: 'स्टोअर',
     navSubscribe: 'सबस्क्रिप्शन',
@@ -91,12 +91,12 @@ export const TRANSLATIONS: Record<LangCode, Record<string, string>> = {
     returnRequestedSuccess: 'बाटली परत करण्याची विनंती नोंदवली गेली.',
     priceSaved: 'नवीन किंमत व इतिहास जतन केला.',
     deliveryMode: 'डिलिव्हरी प्रकार',
-    footerCopy: '© २०२६ गोवर्धन गोशाळा · महाराष्ट्र, भारत · सर्व रकमा INR (₹) मध्ये.',
+    footerCopy: '© २०२६ माऊली गोवर्धन गोशाळा · महाराष्ट्र, भारत · सर्व रकमा INR (₹) मध्ये.',
     stateMaharashtra: 'महाराष्ट्र',
     stateOther: 'इतर राज्य'
   },
   hi: {
-    brand: 'गोवर्धन गोशाला',
+    brand: 'माऊली गोवर्धन गोशाला',
     taglineDefault: 'शुद्धता की परंपरा, विश्वास का स्वाद!',
     navShop: 'स्टोर',
     navSubscribe: 'सब्सक्रिप्शन',
@@ -185,12 +185,12 @@ export const TRANSLATIONS: Record<LangCode, Record<string, string>> = {
     returnRequestedSuccess: 'बोतल वापसी अनुरोध दर्ज हो गया।',
     priceSaved: 'नई कीमत व इतिहास सहेजा गया।',
     deliveryMode: 'डिलीवरी प्रकार',
-    footerCopy: '© 2026 गोवर्धन गोशाला · महाराष्ट्र, भारत · सभी राशियाँ INR (₹) में।',
+    footerCopy: '© 2026 माऊली गोवर्धन गोशाला · महाराष्ट्र, भारत · सभी राशियाँ INR (₹) में।',
     stateMaharashtra: 'महाराष्ट्र',
     stateOther: 'अन्य राज्य'
   },
   en: {
-    brand: 'Govardhan Goshala',
+    brand: 'Mauli Govardhan Goshala',
     taglineDefault: 'Pure Gir Cow Dairy Products',
     navShop: 'Shop',
     navSubscribe: 'Subscribe',
@@ -279,7 +279,7 @@ export const TRANSLATIONS: Record<LangCode, Record<string, string>> = {
     returnRequestedSuccess: 'Bottle return request recorded.',
     priceSaved: 'Price revision saved to history.',
     deliveryMode: 'Delivery Mode',
-    footerCopy: '© 2026 Govardhan Goshala · Maharashtra, India · All prices in INR (₹).',
+    footerCopy: '© 2026 Mauli Govardhan Goshala · Maharashtra, India · All prices in INR (₹).',
     stateMaharashtra: 'Maharashtra',
     stateOther: 'Other State'
   }

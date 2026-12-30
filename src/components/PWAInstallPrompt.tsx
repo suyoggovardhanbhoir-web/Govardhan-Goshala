@@ -126,12 +126,12 @@ export const PWAInstallBanner: React.FC<{ lang: LangCode }> = ({ lang }) => {
         <div className="bg-white/95 dark:bg-[#14211B]/95 backdrop-blur-md border border-[#C99A2E]/60 dark:border-[#C99A2E]/50 rounded-2xl p-3.5 shadow-xl flex items-center gap-3">
           <img
             src="/pwa-192x192.png"
-            alt="Govardhan Goshala"
+            alt="Mauli Govardhan Goshala"
             className="w-11 h-11 rounded-xl object-cover border border-[#C99A2E]/70 shrink-0"
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-[#163828] dark:text-[#ECF1EE] truncate">
-              {tr(lang, 'गोवर्धन गोशाळा अॅप इंस्टॉल करा', 'गोवर्धन गोशाला ऐप इंस्टॉल करें', 'Install Govardhan Goshala')}
+              {tr(lang, 'माऊली गोवर्धन गोशाळा अॅप इंस्टॉल करा', 'माऊली गोवर्धन गोशाला ऐप इंस्टॉल करें', 'Install Mauli Govardhan Goshala')}
             </p>
             <p className="text-[11px] text-[#4A544E] dark:text-[#A9B7AF] line-clamp-2 leading-snug mt-0.5">
               {tr(
@@ -183,7 +183,7 @@ export const PWAInstallBanner: React.FC<{ lang: LangCode }> = ({ lang }) => {
               <div className="flex items-center gap-3">
                 <img
                   src="/pwa-192x192.png"
-                  alt="Govardhan Goshala"
+                  alt="Mauli Govardhan Goshala"
                   className="w-10 h-10 rounded-xl border border-[#C99A2E]"
                 />
                 <h3 className="font-display text-lg font-semibold text-[#163828] dark:text-[#8FD8B0]">
@@ -228,9 +228,9 @@ export const PWAInstallBanner: React.FC<{ lang: LangCode }> = ({ lang }) => {
                   <span>
                     {tr(
                       lang,
-                      'उजवीकडील "Add" वर क्लिक करा — तुमच्या होम स्क्रीनवर गोवर्धन गोशाळा अॅप दिसेल!',
+                      'उजवीकडील "Add" वर क्लिक करा — तुमच्या होम स्क्रीनवर माऊली गोवर्धन गोशाळा अॅप दिसेल!',
                       '"Add" दबाएं — आपकी होम स्क्रीन पर ऐप जुड़ जाएगा!',
-                      'Tap "Add" — Govardhan Goshala appears on your home screen!'
+                      'Tap "Add" — Mauli Govardhan Goshala appears on your home screen!'
                     )}
                   </span>
                 </li>

@@ -275,7 +275,15 @@ export interface BusinessSettings {
   defaultBottleDamageCharge: number;
   deliveryMode: 'OWN' | 'THIRD_PARTY';
   subscriptionBillingMethods: string[];
+  testimonials?: TestimonialItem[];
   updatedAt: string;
+}
+
+export interface TestimonialItem {
+  id: string;
+  name: string;
+  meta: string;
+  quote: string;
 }
 
 export interface CategoryRecord {

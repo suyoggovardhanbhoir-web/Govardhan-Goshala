@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'गोवर्धन गोशाळा — Govardhan Goshala',
-          short_name: 'गोवर्धन',
-          description: 'शुद्ध देशी गीर गाय A2 दूध, बिलोना तूप व पारंपरिक दुग्धजन्य पदार्थ — थेट गोशाळेतून घरपोच.',
+          name: 'माऊली गोवर्धन गोशाळा — Mauli Govardhan Goshala',
+          short_name: 'माऊली गोवर्धन',
+          description: 'शुद्ध देशी गीर गाय A2 दूध, शुद्ध देशी तूप व पारंपरिक दुग्धजन्य पदार्थ — थेट गोशाळेतून घरपोच.',
           theme_color: '#163828',
           background_color: '#FBF8F0',
           display: 'standalone',

@@ -20,6 +20,9 @@ export const ASSETS = {
   a2Milk: '/src/assets/images/product_a2_milk_glass_1798356326434.jpg',
   cowGhee: '/src/assets/images/product_cow_ghee_jar_1798356326435.jpg',
   freshCurd: '/src/assets/images/product_fresh_curd_1798356326521.jpg',
+  masalaTaak: '/src/assets/images/product_masala_taak_1798608873554.jpg',
+  freshPaneer: '/src/assets/images/product_fresh_paneer_1798608873668.jpg',
+  whiteButter: '/src/assets/images/product_white_butter_1798608873210.jpg',
   packagingCompare: '/src/assets/images/packaging_dual_comparison_1798356327384.jpg',
 };
 
@@ -35,7 +38,7 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   taglineEn: 'Pure Gir Cow Dairy Products',
   contactPhone: '+91 98200 00000',
   contactEmail: 'care@govardhangoshala.in',
-  contactAddress: 'Govardhan Goshala Campus, Thane–Nashik Belt, Maharashtra, India',
+  contactAddress: 'Mauli Govardhan Goshala Campus, Thane–Nashik Belt, Maharashtra, India',
   codEnabled: true,
   codMinOrder: 50,
   codMaxOrder: 5000,
@@ -61,13 +64,34 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   updatedAt: NOW
 };
 
+export const DEFAULT_TESTIMONIALS = [
+  {
+    id: 't-1',
+    name: 'अंजली देशमुख',
+    meta: 'पुणे (411038) · दररोज गीर दूध ग्राहक',
+    quote: 'कोथरूडमधील आमच्या दारात दररोज सकाळी ताजी काचेची बाटली वेळेवर येते आणि बाटली परत केल्यावर अनामत रक्कम लगेच लेजरमध्ये जमा होते.'
+  },
+  {
+    id: 't-2',
+    name: 'राजेश कुलकर्णी',
+    meta: 'वांद्रे, मुंबई (400050) · नियमित ग्राहक',
+    quote: 'शुद्ध देशी तुपाला अगदी गावाकडचा अस्सल सुगंध आहे. एकदा खरेदी आणि सबस्क्रिप्शनचे दर स्पष्ट असल्याने महिन्याचे बजेट सोपे जाते.'
+  },
+  {
+    id: 't-3',
+    name: 'स्नेहल जोशी',
+    meta: 'नाशिक (422001) · एक दिवसाआड ग्राहक',
+    quote: 'प्रत्यक्ष रोख घेतल्याशिवाय COD पेमेंट पूर्ण होत नाही आणि प्रत्येक पावतीवर बाटलीची अनामत रक्कम वेगळी दिसते, हे आम्हाला खूप आवडले.'
+  }
+];
+
 export const DEFAULT_CATEGORIES: CategoryRecord[] = [
   { id: 'cat-gir-milk', slug: 'MILK', nameEn: 'Gir Cow Milk', nameMr: 'गीर गाय दूध', nameHi: 'गिर गाय दूध', descriptionEn: 'Raw chilled morning milk', sortOrder: 1, active: true },
   { id: 'cat-a2-milk', slug: 'A2_MILK', nameEn: 'A2 Milk', nameMr: 'A2 दूध', nameHi: 'A2 दूध', descriptionEn: 'Easy-to-digest A2 beta-casein', sortOrder: 2, active: true },
-  { id: 'cat-ghee', slug: 'GHEE', nameEn: 'Bilona Cow Ghee', nameMr: 'बिलोना गाय तूप', nameHi: 'बिलोना गाय घी', descriptionEn: 'Traditional hand-churned ghee', sortOrder: 3, active: true },
+  { id: 'cat-ghee', slug: 'GHEE', nameEn: 'Shuddh Deshi Cow Ghee', nameMr: 'शुद्ध देशी गाय तूप', nameHi: 'शुद्ध देसी गाय घी', descriptionEn: 'Traditional hand-churned ghee', sortOrder: 3, active: true },
   { id: 'cat-curd', slug: 'CURD', nameEn: 'Fresh Curd', nameMr: 'ताजे मटका दही', nameHi: 'ताज़ा मटका दही', descriptionEn: 'Thick heirloom-culture dahi', sortOrder: 4, active: true },
   { id: 'cat-paneer', slug: 'PANEER', nameEn: 'Paneer', nameMr: 'ताजे पनीर', nameHi: 'ताज़ा पनीर', descriptionEn: 'Soft daily-pressed paneer', sortOrder: 5, active: true },
-  { id: 'cat-buttermilk', slug: 'BUTTERMILK', nameEn: 'Buttermilk', nameMr: 'मसाला ताक', nameHi: 'मसाला छाछ', descriptionEn: 'Bilona-churned spiced taak', sortOrder: 6, active: true },
+  { id: 'cat-buttermilk', slug: 'BUTTERMILK', nameEn: 'Buttermilk', nameMr: 'मसाला ताक', nameHi: 'मसाला छाछ', descriptionEn: 'Traditionally churned spiced taak', sortOrder: 6, active: true },
   { id: 'cat-butter', slug: 'BUTTER', nameEn: 'White Butter (Loni)', nameMr: 'ताजे देशी लोणी', nameHi: 'सफेद मक्खन (लोनी)', descriptionEn: 'Unsalted wooden-churned loni', sortOrder: 7, active: true },
   { id: 'cat-traditional', slug: 'TRADITIONAL', nameEn: 'Traditional Dairy', nameMr: 'पारंपरिक पदार्थ', nameHi: 'पारंपरिक उत्पाद', descriptionEn: 'Seasonal temple-grade specials', sortOrder: 8, active: true }
 ];
@@ -141,7 +165,7 @@ export const PRESET_PRODUCT_NAMES: {
 }[] = [
   { nameMr: 'देशी गीर गाय दूध', nameHi: 'देशी गिर गाय दूध', nameEn: 'Gir Cow Milk', category: 'MILK', unit: 'litre', unitQuantity: 1, variantLabel: '1 Litre', oneTimePrice: 100, subscriptionPrice: 90 },
   { nameMr: 'A2 दूध', nameHi: 'A2 दूध', nameEn: 'A2 Desi Milk', category: 'MILK', unit: 'litre', unitQuantity: 1, variantLabel: '1 Litre', oneTimePrice: 120, subscriptionPrice: 110 },
-  { nameMr: 'बिलोना तूप', nameHi: 'बिलोना घी', nameEn: 'Bilona Cow Ghee', category: 'GHEE', unit: 'gram', unitQuantity: 500, variantLabel: '500 g', oneTimePrice: 900, subscriptionPrice: 850 },
+  { nameMr: 'शुद्ध देशी तूप', nameHi: 'शुद्ध देसी घी', nameEn: 'Shuddh Deshi Cow Ghee', category: 'GHEE', unit: 'gram', unitQuantity: 500, variantLabel: '500 g', oneTimePrice: 900, subscriptionPrice: 850 },
   { nameMr: 'ताजे मटका दही', nameHi: 'ताज़ा मटका दही', nameEn: 'Fresh Matka Curd', category: 'CURD', unit: 'gram', unitQuantity: 500, variantLabel: '500 g', oneTimePrice: 60, subscriptionPrice: 55 },
   { nameMr: 'पनीर', nameHi: 'पनीर', nameEn: 'Fresh A2 Paneer', category: 'PANEER', unit: 'gram', unitQuantity: 250, variantLabel: '250 g', oneTimePrice: 140, subscriptionPrice: 128 },
   { nameMr: 'मसाला ताक', nameHi: 'मसाला छाछ', nameEn: 'Spiced Buttermilk (Taak)', category: 'BUTTERMILK', unit: 'ml', unitQuantity: 500, variantLabel: '500 ml', oneTimePrice: 40, subscriptionPrice: 35 },
@@ -294,12 +318,12 @@ export const DEFAULT_PRODUCTS: Product[] = [
   {
     id: 'cow-ghee-500g',
     sku: 'GG-GHEE-500G',
-    nameEn: 'Bilona Cow Ghee',
-    nameMr: 'बिलोना देशी गाय तूप',
-    nameHi: 'बिलोना देसी गाय घी',
+    nameEn: 'Shuddh Deshi Cow Ghee',
+    nameMr: 'शुद्ध देशी गाय तूप',
+    nameHi: 'शुद्ध देसी गाय घी',
     descriptionEn: 'Hand-churned cultured ghee simmered gently over slow heat in small batches.',
-    descriptionMr: 'पारंपरिक बिलोना पद्धतीने दही घुसळून मंद आचेवर बनवलेले सुगंधी तूप.',
-    descriptionHi: 'पारंपरिक बिलोना विधि से दही मथकर धीमी आंच पर बना दानेदार घी।',
+    descriptionMr: 'पारंपरिक शुद्ध देशी पद्धतीने दही घुसळून मंद आचेवर बनवलेले सुगंधी तूप.',
+    descriptionHi: 'पारंपरिक शुद्ध देसी विधि से दही मथकर धीमी आंच पर बना दानेदार घी।',
     category: 'GHEE',
     variantLabel: '500 g',
     unit: 'gram',
@@ -347,9 +371,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
     nameEn: 'Spiced Buttermilk (Taak)',
     nameMr: 'मसाला ताक',
     nameHi: 'मसाला छाछ',
-    descriptionEn: 'Fresh bilona-churned buttermilk tempered lightly with roasted cumin and rock salt.',
-    descriptionMr: 'बिलोना घुसळून बनवलेले भाजलेले जिरे व सैंधव मीठ युक्त थंडगार ताक.',
-    descriptionHi: 'भुना जीरा और सेंधा नमक के साथ बिलोना से बनी ताज़ा छाछ।',
+    descriptionEn: 'Fresh traditionally churned buttermilk tempered lightly with roasted cumin and rock salt.',
+    descriptionMr: 'पारंपरिक पद्धतीने घुसळून बनवलेले भाजलेले जिरे व सैंधव मीठ युक्त थंडगार ताक.',
+    descriptionHi: 'भुना जीरा और सेंधा नमक के साथ पारंपरिक विधि से बनी ताज़ा छाछ।',
     category: 'BUTTERMILK',
     variantLabel: '500 ml',
     unit: 'ml',
@@ -360,7 +384,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
     taxRatePercent: 0,
     supportedPackaging: ['MILK_POUCH', 'GLASS_BOTTLE'],
     codAllowed: true,
-    imageUrl: '',
+    imageUrl: ASSETS.masalaTaak,
     effectiveDate: TODAY,
     active: true,
     stockQty: 120,
@@ -385,7 +409,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
     taxRatePercent: 0,
     supportedPackaging: ['MILK_POUCH'],
     codAllowed: true,
-    imageUrl: '',
+    imageUrl: ASSETS.freshPaneer,
     effectiveDate: TODAY,
     active: true,
     stockQty: 50,
@@ -410,7 +434,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
     taxRatePercent: 12,
     supportedPackaging: ['MATKA'],
     codAllowed: true,
-    imageUrl: '',
+    imageUrl: ASSETS.whiteButter,
     effectiveDate: TODAY,
     active: true,
     stockQty: 40,

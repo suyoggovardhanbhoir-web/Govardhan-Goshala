@@ -15,9 +15,11 @@ import {
   LogOut,
   MessageCircle,
   Phone,
+  Plus,
   RefreshCw,
   Save,
-  ShieldCheck
+  ShieldCheck,
+  Trash2
 } from 'lucide-react';
 import {
   AuditLogRecord,
@@ -41,8 +43,10 @@ import {
   StaffRoleRecord,
   SubscriptionDeliveryTask,
   SubscriptionRecord,
+  TestimonialItem,
   WhatsAppLeadRecord
 } from '../lib/types';
+import { DEFAULT_TESTIMONIALS } from '../lib/defaults';
 import { formatINR, formatPackaging, formatStatus, tr, TRANSLATIONS } from '../lib/i18n';
 import { downloadSafeCsv } from '../lib/exportCsv';
 import {
@@ -306,11 +310,11 @@ export const AdminDashboard: React.FC<Props> = ({
         <h1 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4] mb-2">{tr(lang, 'अॅडमिन परवानगी आवश्यक', 'एडमिन अनुमति आवश्यक', 'Admin Access Required')}</h1>
         <p className="text-sm text-[#4A544E] dark:text-[#B2BDB7] mb-6">
           {lang === 'mr' ? (
-            <>तुम्ही <span className="font-mono">{user.email}</span> म्हणून लॉगिन आहात. किंमती, बाटली अनामत, परतावा आणि COD सेटिंग्ज बदलण्यासाठी केवळ अधिकृत गोवर्धन गोशाळा अॅडमिनला परवानगी आहे.</>
+            <>तुम्ही <span className="font-mono">{user.email}</span> म्हणून लॉगिन आहात. किंमती, बाटली अनामत, परतावा आणि COD सेटिंग्ज बदलण्यासाठी केवळ अधिकृत माऊली गोवर्धन गोशाळा अॅडमिनला परवानगी आहे.</>
           ) : lang === 'hi' ? (
             <>आप <span className="font-mono">{user.email}</span> के रूप में साइन इन हैं। कीमत, बोतल जमा, रिफंड व COD सेटिंग्स बदलने की अनुमति केवल अधिकृत एडमिन को है।</>
           ) : (
-            <>Signed in as <span className="font-mono">{user.email}</span>. Only authorized Govardhan Goshala administrators can edit pricing, bottle deposits, refunds, and COD settings.</>
+            <>Signed in as <span className="font-mono">{user.email}</span>. Only authorized Mauli Govardhan Goshala administrators can edit pricing, bottle deposits, refunds, and COD settings.</>
           )}
         </p>
         <button
@@ -1165,12 +1169,77 @@ export const AdminDashboard: React.FC<Props> = ({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await onSaveSettings(editingSettings);
-              flash(tr(lang, 'ब्रँड लोगो, बॅनर, COD, अंतिम वेळ आणि बाटली धोरणे जतन केली.', 'ब्रांड लोगो, बैनर, COD व बोतल नीतियां सहेजी गईं।', 'Brand logo, banner, COD, cutoff time & bottle policies updated.'));
+              const cleanTestimonials = editingSettings.testimonials
+                ? editingSettings.testimonials
+                    .map((item, idx) => ({
+                      id: item.id || `t-${Date.now()}-${idx}`,
+                      name: (item.name || '').trim().slice(0, 120),
+                      meta: (item.meta || '').trim().slice(0, 160),
+                      quote: (item.quote || '').trim().slice(0, 600)
+                    }))
+                    .filter((item) => item.name || item.quote)
+                : undefined;
+              await onSaveSettings({
+                ...editingSettings,
+                contactPhone: (editingSettings.contactPhone || '').trim().slice(0, 40),
+                contactEmail: (editingSettings.contactEmail || '').trim().slice(0, 160),
+                contactAddress: (editingSettings.contactAddress || '').trim().slice(0, 300),
+                taglineMr: (editingSettings.taglineMr || '').trim().slice(0, 160),
+                taglineHi: (editingSettings.taglineHi || '').trim().slice(0, 160),
+                taglineEn: (editingSettings.taglineEn || '').trim().slice(0, 160),
+                ...(cleanTestimonials ? { testimonials: cleanTestimonials } : {})
+              });
+              flash(tr(lang, 'गोशाळेची माहिती, संपर्क, अनुभव व धोरणे यशस्वीरित्या जतन केली.', 'गोशाला जानकारी, संपर्क, अनुभव व नीतियां सहेजी गईं।', 'Goshala details, contact info, testimonials & policies saved.'));
             }}
             className="bg-white dark:bg-[#14211B] border border-[#E2DED5] dark:border-[#24382E] rounded-xl p-5 sm:p-6 space-y-5 max-w-2xl"
           >
             <h1 className="font-display text-2xl font-semibold text-[#161B18] dark:text-[#F0EDE4]">{tr(lang, 'ब्रँड ओळख, बॅनर्स आणि धोरणे', 'ब्रांड पहचान, बैनर और नीतियां', 'Brand Identity, Banners & Policies')}</h1>
+
+            {/* Goshala Contact Details */}
+            <div className="space-y-3 text-xs pb-4 border-b border-[#EFECE6] dark:border-[#24382E]">
+              <h2 className="text-sm font-semibold text-[#163828] dark:text-[#8FD8B0]">
+                {tr(lang, 'गोशाळेची संपर्क माहिती (फुटर व पावतीवर दिसते)', 'गोशाला संपर्क जानकारी (फुटर व रसीद पर दिखती है)', 'Goshala Contact Info (Footer & Invoices)')}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'गोशाळेचा फोन / WhatsApp नंबर', 'गोशाला फोन / WhatsApp नंबर', 'Goshala Phone / WhatsApp Number')}</span>
+                  <input
+                    type="text"
+                    value={editingSettings.contactPhone || ''}
+                    onChange={(e) => setEditingSettings({ ...editingSettings, contactPhone: e.target.value })}
+                    placeholder="+91 98200 00000"
+                    className="w-full px-3 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'गोशाळेचा ईमेल पत्ता', 'गोशाला ईमेल पता', 'Goshala Email Address')}</span>
+                  <input
+                    type="email"
+                    value={editingSettings.contactEmail || ''}
+                    onChange={(e) => setEditingSettings({ ...editingSettings, contactEmail: e.target.value })}
+                    placeholder="care@govardhangoshala.in"
+                    className="w-full px-3 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'गोशाळेचा पूर्ण पत्ता', 'गोशाला का पूरा पता', 'Goshala Full Address')}</span>
+                <VoiceField
+                  lang={lang}
+                  value={editingSettings.contactAddress || ''}
+                  onChangeText={(val) => setEditingSettings({ ...editingSettings, contactAddress: val })}
+                  align="top"
+                >
+                  <textarea
+                    rows={2}
+                    value={editingSettings.contactAddress || ''}
+                    onChange={(e) => setEditingSettings({ ...editingSettings, contactAddress: e.target.value })}
+                    placeholder={tr(lang, 'गोशाळेचा पत्ता येथे लिहा...', 'गोशाला का पता यहाँ लिखें...', 'Enter Goshala address...')}
+                    className="w-full px-3 pr-9 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+                  />
+                </VoiceField>
+              </label>
+            </div>
 
             <div className="space-y-3 text-xs pb-4 border-b border-[#EFECE6] dark:border-[#24382E]">
               <label className="block">
@@ -1191,7 +1260,7 @@ export const AdminDashboard: React.FC<Props> = ({
                   className="w-full px-3 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
                 />
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="block">
                   <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'घोषवाक्य (मराठी)', 'टैगलाइन (मराठी)', 'Tagline (Marathi)')}</span>
                   <VoiceField
@@ -1209,7 +1278,23 @@ export const AdminDashboard: React.FC<Props> = ({
                   </VoiceField>
                 </label>
                 <label className="block">
-                  <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'घोषवाक्य (English ऐच्छिक)', 'टैगलाइन (English वैकल्पिक)', 'Tagline (English)')}</span>
+                  <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'घोषवाक्य (हिंदी)', 'टैगलाइन (हिंदी)', 'Tagline (Hindi)')}</span>
+                  <VoiceField
+                    lang={lang}
+                    value={editingSettings.taglineHi || ''}
+                    onChangeText={(val) => setEditingSettings({ ...editingSettings, taglineHi: val })}
+                    mode="replace"
+                  >
+                    <input
+                      type="text"
+                      value={editingSettings.taglineHi || ''}
+                      onChange={(e) => setEditingSettings({ ...editingSettings, taglineHi: e.target.value })}
+                      className="w-full px-3 pr-9 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+                    />
+                  </VoiceField>
+                </label>
+                <label className="block">
+                  <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'घोषवाक्य (English)', 'टैगलाइन (English)', 'Tagline (English)')}</span>
                   <VoiceField
                     lang={lang}
                     value={editingSettings.taglineEn || ''}
@@ -1336,7 +1421,7 @@ export const AdminDashboard: React.FC<Props> = ({
               <span className="text-[#4A544E] dark:text-[#B2BDB7] block mb-1">{tr(lang, 'परवानगी असलेले महाराष्ट्र COD पिनकोड (स्वल्पविरामाने)', 'अनुमत महाराष्ट्र COD पिनकोड', 'Allowed Maharashtra COD PIN Codes (comma-separated)')}</span>
               <input
                 type="text"
-                value={editingSettings.allowedPincodes.join(', ')}
+                value={(editingSettings.allowedPincodes || []).join(', ')}
                 onChange={(e) =>
                   setEditingSettings({
                     ...editingSettings,
@@ -1346,6 +1431,130 @@ export const AdminDashboard: React.FC<Props> = ({
                 className="w-full px-3 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] rounded-lg font-mono"
               />
             </label>
+
+            {/* Customer Testimonials Editor */}
+            <div className="space-y-3 text-xs pt-4 border-t border-[#EFECE6] dark:border-[#24382E]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#163828] dark:text-[#8FD8B0]">
+                    {tr(lang, 'मुख्य पानावरील ग्राहकांचे अनुभव', 'मुख्य पृष्ठ के ग्राहक अनुभव', 'Homepage Customer Testimonials')}
+                  </h2>
+                  <p className="text-[11px] text-[#6A746E] dark:text-[#8A9991] mt-0.5">
+                    {tr(lang, 'तुमच्या खऱ्या ग्राहकांचे अनुभव येथे जोडा, बदला किंवा काढा.', 'अपने असली ग्राहकों के अनुभव यहाँ जोड़ें, बदलें या हटाएँ।', 'Add, edit, or remove real customer reviews shown on the storefront.')}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {(!editingSettings.testimonials || editingSettings.testimonials.length === 0) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingSettings({
+                          ...editingSettings,
+                          testimonials: DEFAULT_TESTIMONIALS.map((item) => ({ ...item }))
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-[#D8D3C8] dark:border-[#2A3F34] text-[#161B18] dark:text-[#F0EDE4] hover:bg-[#F5F1E6] dark:hover:bg-[#1B2D24] cursor-pointer"
+                    >
+                      {tr(lang, 'सध्याचे अनुभव आणा', 'मौजूदा अनुभव लोड करें', 'Load Current Reviews')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextList: TestimonialItem[] = [
+                        ...(editingSettings.testimonials || []),
+                        { id: `t-${Date.now()}`, name: '', meta: '', quote: '' }
+                      ];
+                      setEditingSettings({ ...editingSettings, testimonials: nextList });
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EFECE2] dark:bg-[#1B2D24] text-[#163828] dark:text-[#8FD8B0] font-semibold hover:bg-[#E0D6BC] dark:hover:bg-[#24382E] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{tr(lang, 'अनुभव जोडा', 'अनुभव जोड़ें', 'Add Review')}</span>
+                  </button>
+                </div>
+              </div>
+
+              {(!editingSettings.testimonials || editingSettings.testimonials.length === 0) ? (
+                <p className="text-[11px] text-[#6A746E] dark:text-[#8A9991] bg-[#FBF8F0] dark:bg-[#0F1A14] border border-[#E0D6BC] dark:border-[#24382E] rounded-lg px-3 py-2.5">
+                  {tr(lang, 'सध्या मूळ (डिफॉल्ट) ३ अनुभव दिसत आहेत. बदलण्यासाठी वरच्या “सध्याचे अनुभव आणा” किंवा “अनुभव जोडा” बटणावर क्लिक करा.', 'अभी डिफ़ॉल्ट 3 अनुभव दिख रहे हैं। बदलने के लिए ऊपर बटन दबाएँ।', 'Currently showing the 3 default reviews. Click Load Current Reviews or Add Review above to customize.')}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {editingSettings.testimonials.map((item, idx) => (
+                    <div
+                      key={item.id || idx}
+                      className="p-3.5 rounded-xl bg-[#FBF8F0] dark:bg-[#0F1A14] border border-[#E0D6BC] dark:border-[#24382E] space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#163828] dark:text-[#8FD8B0]">
+                          {tr(lang, `अनुभव #${idx + 1}`, `अनुभव #${idx + 1}`, `Review #${idx + 1}`)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingSettings({
+                              ...editingSettings,
+                              testimonials: (editingSettings.testimonials || []).filter((_, i) => i !== idx)
+                            })
+                          }
+                          aria-label={tr(lang, 'अनुभव काढा', 'अनुभव हटाएँ', 'Remove review')}
+                          className="p-1 text-[#991B1B] dark:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#2F1616] rounded-md cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="text"
+                          value={item.name}
+                          onChange={(e) => {
+                            const updated = [...(editingSettings.testimonials || [])];
+                            updated[idx] = { ...item, name: e.target.value };
+                            setEditingSettings({ ...editingSettings, testimonials: updated });
+                          }}
+                          placeholder={tr(lang, 'ग्राहकाचे नाव', 'ग्राहक का नाम', 'Customer name')}
+                          className="w-full px-3 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+                        />
+                        <input
+                          type="text"
+                          value={item.meta}
+                          onChange={(e) => {
+                            const updated = [...(editingSettings.testimonials || [])];
+                            updated[idx] = { ...item, meta: e.target.value };
+                            setEditingSettings({ ...editingSettings, testimonials: updated });
+                          }}
+                          placeholder={tr(lang, 'परिसर / ग्राहक प्रकार (उदा. डोंबिवली पूर्व · नियमित)', 'क्षेत्र / प्रकार', 'Area / Customer type')}
+                          className="w-full px-3 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+                        />
+                      </div>
+                      <VoiceField
+                        lang={lang}
+                        value={item.quote}
+                        onChangeText={(val) => {
+                          const updated = [...(editingSettings.testimonials || [])];
+                          updated[idx] = { ...item, quote: val };
+                          setEditingSettings({ ...editingSettings, testimonials: updated });
+                        }}
+                        align="top"
+                      >
+                        <textarea
+                          rows={2}
+                          value={item.quote}
+                          onChange={(e) => {
+                            const updated = [...(editingSettings.testimonials || [])];
+                            updated[idx] = { ...item, quote: e.target.value };
+                            setEditingSettings({ ...editingSettings, testimonials: updated });
+                          }}
+                          placeholder={tr(lang, 'ग्राहकाचा अनुभव येथे लिहा...', 'ग्राहक का अनुभव यहाँ लिखें...', 'Write customer review here...')}
+                          className="w-full px-3 pr-9 py-2 border border-[#D8D3C8] dark:border-[#2A3F34] bg-white dark:bg-[#14211B] text-[#161B18] dark:text-[#F0EDE4] rounded-lg"
+                        />
+                      </VoiceField>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <button type="submit" className="px-6 py-2.5 bg-[#1D352B] dark:bg-[#23543D] dark:hover:bg-[#2B664A] text-white text-sm font-medium rounded-lg cursor-pointer">
               {tr(lang, 'ब्रँड आणि धोरणे जतन करा', 'ब्रांड और नीतियां सहेजें', 'Save Brand & Policies')}
