@@ -24,6 +24,9 @@ export const ASSETS = {
   freshPaneer: '/src/assets/images/product_fresh_paneer_1798608873668.jpg',
   whiteButter: '/src/assets/images/product_white_butter_1798608873210.jpg',
   packagingCompare: '/src/assets/images/packaging_dual_comparison_1798356327384.jpg',
+  balKrishnaWelcome: '/src/assets/images/bal_krishna_loni_welcome_1798682250322.jpg',
+  balKrishnaClosed: '/src/assets/images/bal_krishna_loni_mouth_closed_1798682565312.jpg',
+  balKrishnaOh: '/src/assets/images/bal_krishna_loni_mouth_oh_1798682566632.jpg',
 };
 
 const TODAY = new Date().toISOString().slice(0, 10);

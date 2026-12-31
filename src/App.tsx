@@ -141,6 +141,7 @@ import {
   PWAInstallBanner,
   PWAInstallHeaderButton
 } from './components/PWAInstallPrompt';
+import { KrishnaWelcomeSplash } from './components/KrishnaWelcomeSplash';
 
 type ViewMode = 'shop' | 'subscribe' | 'bottles' | 'orders' | 'delivery' | 'admin';
 
@@ -1345,6 +1346,8 @@ function MainApp() {
         }
         onClose={() => setSelectedInvoice(null)}
       />
+      {/* Cute Bal Shri Krishna Welcome Greeting on App Launch */}
+      <KrishnaWelcomeSplash lang={lang} />
     </div>
   );
 }
