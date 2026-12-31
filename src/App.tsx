@@ -199,6 +199,63 @@ function MainApp() {
   const bagToastTimerRef = useRef<number | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
 
+  // Morning Goshala Ambience (cow mooing + birds chirping) triggered on Enter Store
+  const ambienceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [ambiencePlaying, setAmbiencePlaying] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const audio = new Audio('/audio/goshala-ambience.mp3');
+    audio.preload = 'auto';
+    audio.volume = 0.72;
+    ambienceAudioRef.current = audio;
+
+    const onPlay = () => setAmbiencePlaying(true);
+    const onPause = () => setAmbiencePlaying(false);
+    const onEnded = () => setAmbiencePlaying(false);
+
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('ended', onEnded);
+
+    return () => {
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('ended', onEnded);
+      try {
+        audio.pause();
+        audio.src = '';
+      } catch {
+        // ignore audio cleanup errors
+      }
+      ambienceAudioRef.current = null;
+    };
+  }, []);
+
+  const playGoshalaAmbience = useCallback(() => {
+    const audio = ambienceAudioRef.current;
+    if (!audio) return;
+    try {
+      audio.currentTime = 0;
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => setAmbiencePlaying(false));
+      }
+    } catch {
+      setAmbiencePlaying(false);
+    }
+  }, []);
+
+  const toggleGoshalaAmbience = useCallback(() => {
+    const audio = ambienceAudioRef.current;
+    if (!audio) return;
+    if (!audio.paused && !audio.ended) {
+      audio.pause();
+      return;
+    }
+    playGoshalaAmbience();
+  }, [playGoshalaAmbience]);
+
   // Auth
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -820,6 +877,8 @@ function MainApp() {
             onSignIn={handleSignIn}
             onToggleWishlist={handleToggleWishlist}
             onAddToCart={handleAddToCart}
+            ambiencePlaying={ambiencePlaying}
+            onToggleAmbience={toggleGoshalaAmbience}
             onQuickPlaceOrder={async (order) => {
               const invoice = await placeCustomerOrder(order);
               if (user) {
@@ -1347,7 +1406,7 @@ function MainApp() {
         onClose={() => setSelectedInvoice(null)}
       />
       {/* Cute Bal Shri Krishna Welcome Greeting on App Launch */}
-      <KrishnaWelcomeSplash lang={lang} />
+      <KrishnaWelcomeSplash lang={lang} onEnter={playGoshalaAmbience} />
     </div>
   );
 }

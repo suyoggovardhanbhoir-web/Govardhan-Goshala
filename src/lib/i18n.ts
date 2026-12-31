@@ -316,6 +316,8 @@ export function formatStatus(status: string, lang: LangCode): string {
     PAUSED: ['थांबवले', 'रुका हुआ', 'PAUSED'],
     CANCELLED: ['रद्द', 'रद्द', 'CANCELLED'],
     PLACED: ['नोंदवली', 'दर्ज', 'PLACED'],
+    CONFIRMED: ['कन्फर्म ऑर्डर', 'कन्फर्म ऑर्डर', 'CONFIRMED'],
+    PACKED: ['पॅक केली', 'पैक किया', 'PACKED'],
     DELIVERED: ['वितरित', 'वितरित', 'DELIVERED'],
     OUT_FOR_DELIVERY: ['डिलिव्हरीसाठी निघाली', 'डिलीवरी हेतु निकला', 'OUT FOR DELIVERY'],
     PAID: ['जमा', 'भुगतान पूर्ण', 'PAID'],

@@ -190,6 +190,46 @@
   animation: krishna-talk-bob 0.9s ease-in-out infinite;
 }
 
+@keyframes goshala-mote {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.75);
+  }
+  25% {
+    opacity: 0.78;
+  }
+  75% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(26px, 34px, 0) scale(1.1);
+  }
+}
+
+@keyframes goshala-diya {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+  35% {
+    opacity: 0.72;
+    transform: scale(1.08);
+  }
+  70% {
+    opacity: 0.5;
+    transform: scale(0.98);
+  }
+}
+
+.animate-goshala-mote {
+  animation: goshala-mote 7.5s ease-in-out infinite;
+}
+
+.animate-goshala-diya {
+  animation: goshala-diya 2.9s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

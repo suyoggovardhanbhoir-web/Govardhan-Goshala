@@ -21,6 +21,7 @@ import { buildOrderBillMessage, buildWhatsAppShareUrl, buildWhatsAppUrl } from '
 import { sanitizeSafeImageUrl } from '../lib/urlSafety';
 import { VoiceField } from './VoiceInputButton';
 import { ProductVisual } from './ProductVisual';
+import { AnimatedHeroScene } from './AnimatedHeroScene';
 
 interface QuickOrderLine {
   key: string;
@@ -78,6 +79,8 @@ interface Props {
   onAddToCart: (product: Product, purchaseType: PurchaseType, packagingType: PackagingCode, qty?: number) => void;
   onQuickPlaceOrder: (order: OrderRecord) => Promise<void>;
   onGoToSubscribe: (product: Product) => void;
+  ambiencePlaying?: boolean;
+  onToggleAmbience?: () => void;
 }
 
 export const StorefrontView: React.FC<Props> = ({
@@ -94,7 +97,9 @@ export const StorefrontView: React.FC<Props> = ({
   onToggleWishlist,
   onAddToCart,
   onQuickPlaceOrder,
-  onGoToSubscribe
+  onGoToSubscribe,
+  ambiencePlaying = false,
+  onToggleAmbience
 }) => {
   const t = TRANSLATIONS[lang];
   const [category, setCategory] = useState<string>('ALL');
@@ -596,26 +601,14 @@ export const StorefrontView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Museum-Framed Hero Photograph Column */}
+            {/* Museum-Framed Animated Hero Painting Column */}
             <div className="lg:col-span-6">
-              <div className="brass-corner mx-1 sm:mx-2">
-                <div className="relative rounded-sm overflow-hidden border border-[#C99A2E]/45 bg-[#122D21] shadow-2xl shadow-black/35">
-                  <img
-                    src={heroSrc}
-                    alt="Lord Shri Krishna with Gir cow and calf in sunlit green Mauli Govardhan Goshala"
-                    referrerPolicy="no-referrer"
-                    className="w-full aspect-[4/3] object-cover"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0B1E16]/85 via-[#0B1E16]/30 to-transparent px-4 sm:px-5 pt-10 pb-3.5 flex items-center justify-between gap-3 text-[11px] text-[#FAF6EC]/90">
-                    <span className="font-display tracking-wide">
-                      {tr(lang, 'माऊली गोवर्धन गोशाळा · महाराष्ट्र', 'माऊली गोवर्धन गोशाला · महाराष्ट्र', 'Mauli Govardhan Goshala · Maharashtra')}
-                    </span>
-                    <span className="font-mono text-[#E8C56C] tabular-nums">
-                      {tr(lang, 'A2 · शुद्ध देशी', 'A2 · शुद्ध देसी', 'A2 · Shuddh Deshi')}
-                    </span>
-                  </div>
-                </div>
-              </div>
+              <AnimatedHeroScene
+                lang={lang}
+                heroSrc={heroSrc}
+                ambiencePlaying={ambiencePlaying}
+                onToggleAmbience={() => onToggleAmbience?.()}
+              />
             </div>
           </div>
 

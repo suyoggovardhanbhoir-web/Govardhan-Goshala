@@ -6,6 +6,7 @@ import { tr } from '../lib/i18n';
 
 interface Props {
   lang: LangCode;
+  onEnter?: () => void;
 }
 
 type MouthFrame = 'closed' | 'open' | 'oh';
@@ -44,7 +45,7 @@ function pickPreferredVoice(voices: SpeechSynthesisVoice[], lang: LangCode): Spe
   );
 }
 
-export const KrishnaWelcomeSplash: React.FC<Props> = ({ lang }) => {
+export const KrishnaWelcomeSplash: React.FC<Props> = ({ lang, onEnter }) => {
   const [visible, setVisible] = useState(true);
   const [exiting, setExiting] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -196,15 +197,18 @@ export const KrishnaWelcomeSplash: React.FC<Props> = ({ lang }) => {
     }
   }, []);
 
-  const handleClose = useCallback(() => {
+  const handleClose = useCallback((triggerEnter = false) => {
     if (exiting) return;
     stopSpeech();
     clearTimers();
+    if (triggerEnter) {
+      onEnter?.();
+    }
     setExiting(true);
     exitTimerRef.current = window.setTimeout(() => {
       setVisible(false);
     }, 300);
-  }, [exiting, stopSpeech, clearTimers]);
+  }, [exiting, stopSpeech, clearTimers, onEnter]);
 
   const advanceMouthStep = useCallback(() => {
     talkIdxRef.current = (talkIdxRef.current + 1) % TALK_SEQUENCE.length;
@@ -436,7 +440,7 @@ export const KrishnaWelcomeSplash: React.FC<Props> = ({ lang }) => {
   useEffect(() => {
     if (!visible) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape') handleClose(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -475,7 +479,7 @@ export const KrishnaWelcomeSplash: React.FC<Props> = ({ lang }) => {
         {/* Close Button */}
         <button
           type="button"
-          onClick={handleClose}
+          onClick={() => handleClose(false)}
           aria-label={tr(lang, 'बंद करा', 'बंद करें', 'Close')}
           className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/85 dark:bg-[#0D1A13]/85 border border-[#D9CFAF] dark:border-[#2A4236] flex items-center justify-center text-[#4A544E] dark:text-[#C0CFC7] hover:border-[#C99A2E] hover:text-[#112F22] dark:hover:text-white transition-colors cursor-pointer"
         >
@@ -602,7 +606,7 @@ export const KrishnaWelcomeSplash: React.FC<Props> = ({ lang }) => {
 
             <button
               type="button"
-              onClick={handleClose}
+              onClick={() => handleClose(true)}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#112F22] dark:bg-[#23543D] text-[#FAF6EC] text-xs font-semibold hover:bg-[#1A4230] dark:hover:bg-[#2B664A] transition-colors cursor-pointer whitespace-nowrap"
             >
               {tr(lang, 'प्रवेश करा', 'प्रवेश करें', 'Enter Store')}

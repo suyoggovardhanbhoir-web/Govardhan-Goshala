@@ -632,7 +632,7 @@ export function subscribeToAdminOrders(
   );
 }
 
-// ---- Admin: Update Order Delivery Status (PLACED / PACKED / OUT_FOR_DELIVERY / CANCELLED) ----
+// ---- Admin: Update Order Delivery Status (PLACED / CONFIRMED / PACKED / OUT_FOR_DELIVERY / DELIVERED / CANCELLED) ----
 export async function adminUpdateOrderDeliveryStatus(
   orderId: string,
   deliveryStatus: OrderRecord['deliveryStatus'],

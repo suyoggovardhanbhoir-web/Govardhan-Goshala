@@ -13,6 +13,9 @@ import {
 // Exact generated studio asset paths
 export const ASSETS = {
   hero: '/src/assets/images/hero_krishna_goshala_1798425579892.jpg',
+  heroPoseUp: '/src/assets/images/hero_krishna_pose_up_1798685994618.jpg',
+  heroPoseDown: '/src/assets/images/hero_krishna_pose_down_1798685994601.jpg',
+  heroPoseLow: '/src/assets/images/hero_krishna_pose_nod_low_1798686008730.jpg',
   heroFarm: '/src/assets/images/hero_goshala_milk_1798356325609.jpg',
   logo: '/src/assets/images/logo_govardhan_emblem_1798425579874.jpg',
   ourGoshala: '/src/assets/images/our_goshala_village_1798425581278.jpg',

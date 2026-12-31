@@ -15,7 +15,7 @@ export type PaymentStatus =
   | 'COD_COLLECTED'
   | 'CANCELLED';
 
-export type DeliveryStatus = 'PLACED' | 'PACKED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
+export type DeliveryStatus = 'PLACED' | 'CONFIRMED' | 'PACKED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
 export type BottleStatus =
   | 'REQUESTED'
   | 'COLLECTED'

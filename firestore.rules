@@ -112,7 +112,7 @@ service cloud.firestore {
         && d.purchaseType in ['ONE_TIME', 'SUBSCRIPTION']
         && d.paymentMethod in ['ONLINE_UPI', 'RAZORPAY', 'COD']
         && d.paymentStatus in ['PENDING', 'AUTHORIZED', 'PAID', 'FAILED', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED', 'COD_DUE', 'COD_COLLECTED', 'CANCELLED']
-        && d.deliveryStatus in ['PLACED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']
+        && d.deliveryStatus in ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']
         && validNonNegNum(d.productSubtotal)
         && validNonNegNum(d.bottleDeposits)
         && validNonNegNum(d.finalPayable)

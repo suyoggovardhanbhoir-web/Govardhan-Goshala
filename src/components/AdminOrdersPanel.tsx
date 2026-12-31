@@ -3,6 +3,7 @@ import {
   Bell,
   BellOff,
   CheckCheck,
+  CheckCircle2,
   Download,
   MessageCircle,
   Phone,
@@ -91,11 +92,29 @@ export const AdminOrdersPanel: React.FC<Props> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'NEW' | DeliveryStatus>('ALL');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [justConfirmedId, setJustConfirmedId] = useState<string | null>(null);
 
   const unseenCount = useMemo(
     () => orders.reduce((acc, o) => acc + (unseenOrderIds.has(o.id) ? 1 : 0), 0),
     [orders, unseenOrderIds]
   );
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<DeliveryStatus, number> = {
+      PLACED: 0,
+      CONFIRMED: 0,
+      PACKED: 0,
+      OUT_FOR_DELIVERY: 0,
+      DELIVERED: 0,
+      CANCELLED: 0
+    };
+    for (const o of orders) {
+      if (o.deliveryStatus in counts) {
+        counts[o.deliveryStatus] += 1;
+      }
+    }
+    return counts;
+  }, [orders]);
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -116,26 +135,46 @@ export const AdminOrdersPanel: React.FC<Props> = ({
         );
       })
       .sort((a, b) => {
+        if (justConfirmedId) {
+          if (a.id === justConfirmedId) return -1;
+          if (b.id === justConfirmedId) return 1;
+        }
         const aNew = unseenOrderIds.has(a.id) ? 1 : 0;
         const bNew = unseenOrderIds.has(b.id) ? 1 : 0;
         if (aNew !== bNew) return bNew - aNew;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-  }, [orders, customers, unseenOrderIds, search, statusFilter]);
+  }, [orders, customers, unseenOrderIds, search, statusFilter, justConfirmedId]);
 
-  const handleStatusChange = async (order: OrderRecord, nextStatus: DeliveryStatus) => {
+  const handleStatusChange = async (order: OrderRecord, nextStatus: DeliveryStatus, moveToConfirmedTab = false) => {
     setUpdatingId(order.id);
     try {
       await onUpdateDeliveryStatus(order, nextStatus);
       onMarkOrderSeen(order.id);
-      onFlash(
-        tr(
-          lang,
-          `ऑर्डर ${order.orderNumber} स्थिती "${formatStatus(nextStatus, lang)}" केली.`,
-          `ऑर्डर ${order.orderNumber} स्थिति "${formatStatus(nextStatus, lang)}" अपडेट की गई।`,
-          `Order ${order.orderNumber} updated to ${formatStatus(nextStatus, lang)}.`
-        )
-      );
+      if (nextStatus === 'CONFIRMED' && moveToConfirmedTab) {
+        setStatusFilter('CONFIRMED');
+        setJustConfirmedId(order.id);
+        window.setTimeout(() => {
+          setJustConfirmedId((cur) => (cur === order.id ? null : cur));
+        }, 4000);
+        onFlash(
+          tr(
+            lang,
+            `ऑर्डर ${order.orderNumber} स्वीकारली आणि "कन्फर्म ऑर्डर" लिस्टमध्ये हलवली!`,
+            `ऑर्डर ${order.orderNumber} स्वीकार किया और "कन्फर्म ऑर्डर" सूची में भेज दिया गया!`,
+            `Order ${order.orderNumber} accepted and moved to Confirmed Orders!`
+          )
+        );
+      } else {
+        onFlash(
+          tr(
+            lang,
+            `ऑर्डर ${order.orderNumber} स्थिती "${formatStatus(nextStatus, lang)}" केली.`,
+            `ऑर्डर ${order.orderNumber} स्थिति "${formatStatus(nextStatus, lang)}" अपडेट की गई।`,
+            `Order ${order.orderNumber} updated to ${formatStatus(nextStatus, lang)}.`
+          )
+        );
+      }
     } finally {
       setUpdatingId(null);
     }
@@ -144,10 +183,11 @@ export const AdminOrdersPanel: React.FC<Props> = ({
   const filterOptions: { id: 'ALL' | 'NEW' | DeliveryStatus; label: string }[] = [
     { id: 'ALL', label: tr(lang, `सर्व (${orders.length})`, `सभी (${orders.length})`, `All (${orders.length})`) },
     { id: 'NEW', label: tr(lang, `नवीन (${unseenCount})`, `नए (${unseenCount})`, `New (${unseenCount})`) },
-    { id: 'PLACED', label: tr(lang, 'आलेली', 'दर्ज', 'Placed') },
-    { id: 'PACKED', label: tr(lang, 'पॅक केली', 'पैक', 'Packed') },
-    { id: 'OUT_FOR_DELIVERY', label: tr(lang, 'डिलिव्हरीसाठी रवाना', 'डिलीवरी हेतु', 'Out') },
-    { id: 'DELIVERED', label: tr(lang, 'वितरित', 'डिलीवर', 'Delivered') }
+    { id: 'PLACED', label: tr(lang, `आलेली (${statusCounts.PLACED})`, `आई हुई (${statusCounts.PLACED})`, `Placed (${statusCounts.PLACED})`) },
+    { id: 'CONFIRMED', label: tr(lang, `कन्फर्म ऑर्डर (${statusCounts.CONFIRMED})`, `कन्फर्म ऑर्डर (${statusCounts.CONFIRMED})`, `Confirmed (${statusCounts.CONFIRMED})`) },
+    { id: 'PACKED', label: tr(lang, `पॅक केली (${statusCounts.PACKED})`, `पैक (${statusCounts.PACKED})`, `Packed (${statusCounts.PACKED})`) },
+    { id: 'OUT_FOR_DELIVERY', label: tr(lang, `रवाना (${statusCounts.OUT_FOR_DELIVERY})`, `रवाना (${statusCounts.OUT_FOR_DELIVERY})`, `Out (${statusCounts.OUT_FOR_DELIVERY})`) },
+    { id: 'DELIVERED', label: tr(lang, `वितरित (${statusCounts.DELIVERED})`, `डिलीवर (${statusCounts.DELIVERED})`, `Delivered (${statusCounts.DELIVERED})`) }
   ];
 
   return (
@@ -292,7 +332,11 @@ export const AdminOrdersPanel: React.FC<Props> = ({
                 statusFilter === opt.id
                   ? opt.id === 'NEW'
                     ? 'bg-[#C99A2E] text-[#10291D] font-bold'
+                    : opt.id === 'CONFIRMED'
+                    ? 'bg-[#15803D] text-white font-bold'
                     : 'bg-[#1D352B] dark:bg-[#23543D] text-white'
+                  : opt.id === 'CONFIRMED' && statusCounts.CONFIRMED > 0
+                  ? 'bg-[#ECFDF5] dark:bg-[#112A1F] text-[#166534] dark:text-[#8FD8B0] border border-[#A7F3D0] dark:border-[#1E563B]'
                   : 'bg-[#F5F1E6] dark:bg-[#1B2D24] text-[#4A544E] dark:text-[#B2BDB7] hover:bg-[#EAE3D2] dark:hover:bg-[#24382E]'
               }`}
             >
@@ -325,7 +369,9 @@ export const AdminOrdersPanel: React.FC<Props> = ({
                   key={ord.id}
                   onClick={() => isNew && onMarkOrderSeen(ord.id)}
                   className={`rounded-2xl p-4 space-y-3 transition-all ${
-                    isNew || isFocused
+                    justConfirmedId === ord.id
+                      ? 'bg-[#ECFDF5] dark:bg-[#112A1F] border-2 border-[#15803D] shadow-lg ring-2 ring-[#15803D]/30'
+                      : isNew || isFocused
                       ? 'bg-[#FFFBEB] dark:bg-[#24200F] border-2 border-[#C99A2E] shadow-lg ring-2 ring-[#C99A2E]/30'
                       : 'bg-white dark:bg-[#14211B] border border-[#E0D6BC] dark:border-[#24382E] shadow-xs'
                   }`}
@@ -337,6 +383,12 @@ export const AdminOrdersPanel: React.FC<Props> = ({
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-bold">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#7F1D1D] animate-ping" />
                             {tr(lang, 'नवीन', 'नया', 'NEW')}
+                          </span>
+                        )}
+                        {ord.deliveryStatus === 'CONFIRMED' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#15803D] text-white text-[10px] font-bold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {tr(lang, 'कन्फर्म', 'कन्फर्म', 'CONFIRMED')}
                           </span>
                         )}
                         <span className="font-mono text-xs font-bold text-[#161B18] dark:text-[#F0EDE4]">
@@ -400,16 +452,42 @@ export const AdminOrdersPanel: React.FC<Props> = ({
                       value={ord.deliveryStatus}
                       disabled={updatingId === ord.id}
                       onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => handleStatusChange(ord, e.target.value as DeliveryStatus)}
+                      onChange={(e) =>
+                        handleStatusChange(
+                          ord,
+                          e.target.value as DeliveryStatus,
+                          e.target.value === 'CONFIRMED'
+                        )
+                      }
                       className="text-[11px] font-semibold px-2 py-1.5 rounded-lg border border-[#D4CBB4] dark:border-[#2E483C] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4]"
                     >
                       <option value="PLACED">{formatStatus('PLACED', lang)}</option>
+                      <option value="CONFIRMED">{formatStatus('CONFIRMED', lang)}</option>
                       <option value="PACKED">{formatStatus('PACKED', lang)}</option>
                       <option value="OUT_FOR_DELIVERY">{formatStatus('OUT_FOR_DELIVERY', lang)}</option>
                       <option value="DELIVERED">{formatStatus('DELIVERED', lang)}</option>
                       <option value="CANCELLED">{formatStatus('CANCELLED', lang)}</option>
                     </select>
                   </div>
+
+                  {ord.deliveryStatus === 'PLACED' && (
+                    <button
+                      type="button"
+                      disabled={updatingId === ord.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleStatusChange(ord, 'CONFIRMED', true);
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-[#112F22] dark:bg-[#23543D] text-[#FAF6EC] text-xs font-semibold hover:bg-[#194230] dark:hover:bg-[#2C684C] transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-[#E8C56C]" />
+                      <span>
+                        {updatingId === ord.id
+                          ? tr(lang, 'स्वीकारत आहे...', 'स्वीकार हो रहा है...', 'Accepting...')
+                          : tr(lang, 'ऑर्डर स्वीकारा (कन्फर्म करा)', 'ऑर्डर स्वीकार करें (कन्फर्म)', 'Accept Order (Confirm)')}
+                      </span>
+                    </button>
+                  )}
 
                   <a
                     href={waUrl}
@@ -461,17 +539,25 @@ export const AdminOrdersPanel: React.FC<Props> = ({
                       key={ord.id}
                       onClick={() => isNew && onMarkOrderSeen(ord.id)}
                       className={`transition-colors ${
-                        isNew || isFocused
+                        justConfirmedId === ord.id
+                          ? 'bg-[#ECFDF5] dark:bg-[#112A1F] ring-2 ring-inset ring-[#15803D]'
+                          : isNew || isFocused
                           ? 'bg-[#FFFBEB] dark:bg-[#24200F] ring-2 ring-inset ring-[#C99A2E]'
                           : 'hover:bg-[#FAF9F6] dark:hover:bg-[#1A2A22]'
                       }`}
                     >
                       <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           {isNew && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#C99A2E] text-[#10291D] text-[10px] font-bold">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#7F1D1D] animate-ping" />
                               {tr(lang, 'नवीन', 'नया', 'NEW')}
+                            </span>
+                          )}
+                          {ord.deliveryStatus === 'CONFIRMED' && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#15803D] text-white text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {tr(lang, 'कन्फर्म', 'कन्फर्म', 'CONFIRMED')}
                             </span>
                           )}
                           <span className="font-mono font-semibold text-[#161B18] dark:text-[#F0EDE4]">
@@ -541,10 +627,17 @@ export const AdminOrdersPanel: React.FC<Props> = ({
                           value={ord.deliveryStatus}
                           disabled={updatingId === ord.id}
                           onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => handleStatusChange(ord, e.target.value as DeliveryStatus)}
+                          onChange={(e) =>
+                            handleStatusChange(
+                              ord,
+                              e.target.value as DeliveryStatus,
+                              e.target.value === 'CONFIRMED'
+                            )
+                          }
                           className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-[#D4CBB4] dark:border-[#2E483C] bg-white dark:bg-[#0F1A14] text-[#161B18] dark:text-[#F0EDE4] cursor-pointer"
                         >
                           <option value="PLACED">{formatStatus('PLACED', lang)}</option>
+                          <option value="CONFIRMED">{formatStatus('CONFIRMED', lang)}</option>
                           <option value="PACKED">{formatStatus('PACKED', lang)}</option>
                           <option value="OUT_FOR_DELIVERY">{formatStatus('OUT_FOR_DELIVERY', lang)}</option>
                           <option value="DELIVERED">{formatStatus('DELIVERED', lang)}</option>
@@ -554,7 +647,21 @@ export const AdminOrdersPanel: React.FC<Props> = ({
 
                       <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {isNew && (
+                          {ord.deliveryStatus === 'PLACED' && (
+                            <button
+                              type="button"
+                              disabled={updatingId === ord.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleStatusChange(ord, 'CONFIRMED', true);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#112F22] dark:bg-[#23543D] text-[#FAF6EC] text-[11px] font-semibold hover:bg-[#194230] dark:hover:bg-[#2C684C] cursor-pointer disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#E8C56C]" />
+                              <span>{tr(lang, 'स्वीकारा', 'स्वीकार करें', 'Accept')}</span>
+                            </button>
+                          )}
+                          {isNew && ord.deliveryStatus !== 'PLACED' && (
                             <button
                               type="button"
                               onClick={(e) => {
